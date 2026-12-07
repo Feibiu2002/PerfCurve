@@ -196,17 +196,19 @@ final class BenchmarkRun: @unchecked Sendable {
     private var recentSamples: [RunSample] = []
     private var stopSampled = false
     private var stopSampleError: String?
+    private var telemetry: TelemetrySampler
 
     // Only gpuQueue advances the rendering sequence.
     private var submittedFrame = 0
 
     init(
-        configuration: RunConfiguration, environment: RunEnvironment,
+        configuration: RunConfiguration, environment: RunEnvironment, readings: MainThreadReadings,
         event: @escaping @Sendable (Event) -> Void
     ) {
         self.configuration = configuration
         self.environment = environment
         self.event = event
+        telemetry = TelemetrySampler(readings: readings)
     }
 
     func start() {
@@ -239,6 +241,7 @@ final class BenchmarkRun: @unchecked Sendable {
             }
             files = try RunFiles(configuration: configuration, environment: environment)
             previousCPUTicks = SystemCPUTicks.read()
+            telemetry.reset()
             gpuStartedAt = CACurrentMediaTime()
             started = clock.now
             event(.started)
@@ -361,7 +364,8 @@ final class BenchmarkRun: @unchecked Sendable {
             cpuSystemPercent: cpuPercent,
             gpuActivePercent: gpuReading?.percent,
             gpuActiveThrough: gpuReading?.elapsedThrough,
-            thermalState: ThermalLevel.current
+            thermalState: ThermalLevel.current,
+            telemetry: telemetry.read(interval: interval)
         )
         previousElapsed = elapsed
         previousTotals = reading

@@ -87,8 +87,11 @@ struct RunSample: Identifiable, Sendable {
     let gpuActiveThrough: Double?
     /// ThermalLevel at the end of the interval: 0 normal … 3 critical.
     let thermalState: Int?
+    /// Battery, memory, screen and UI readings. Nil in rows written before 3.0.
+    let telemetry: Telemetry?
 
-    static let header = "elapsed_s,interval_s,cpu_batches,gpu_frames,gpu_mean_ms,cpu_system_pct,gpu_test_active_pct,gpu_active_window_end_s,thermal_state\n"
+    static let header = "elapsed_s,interval_s,cpu_batches,gpu_frames,gpu_mean_ms,cpu_system_pct,gpu_test_active_pct,gpu_active_window_end_s,thermal_state,"
+        + Telemetry.csvHeader + "\n"
 
     var csvLine: String {
         let columns = [
@@ -101,14 +104,15 @@ struct RunSample: Identifiable, Sendable {
             gpuActivePercent.map(Self.decimal) ?? "",
             gpuActiveThrough.map(Self.decimal) ?? "",
             thermalState.map { String($0) } ?? ""
-        ]
+        ] + (telemetry ?? Telemetry()).csvColumns
         return columns.joined(separator: ",") + "\n"
     }
 
     init(
         elapsedSeconds: Double, intervalSeconds: Double, cpuBatches: UInt64?,
         gpuFrames: UInt64?, gpuMeanMilliseconds: Double?, cpuSystemPercent: Double? = nil,
-        gpuActivePercent: Double? = nil, gpuActiveThrough: Double? = nil, thermalState: Int? = nil
+        gpuActivePercent: Double? = nil, gpuActiveThrough: Double? = nil, thermalState: Int? = nil,
+        telemetry: Telemetry? = nil
     ) {
         self.elapsedSeconds = elapsedSeconds
         self.intervalSeconds = intervalSeconds
@@ -119,12 +123,13 @@ struct RunSample: Identifiable, Sendable {
         self.gpuActivePercent = gpuActivePercent
         self.gpuActiveThrough = gpuActiveThrough
         self.thermalState = thermalState
+        self.telemetry = telemetry
     }
 
-    /// Reads rows written by every version: 5 columns (1.0), 8 (1.1–1.2) and 9 (2.0).
+    /// Reads rows written by every version: 5 columns (1.0), 8 (1.1–1.2), 9 (2.0) and 17 (3.0).
     init?(csvLine: Substring) {
         let fields = csvLine.split(separator: ",", omittingEmptySubsequences: false)
-        guard [5, 8, 9].contains(fields.count),
+        guard [5, 8, 9, 9 + Telemetry.csvColumnCount].contains(fields.count),
               let elapsed = Double(fields[0]), elapsed.isFinite,
               let interval = Double(fields[1]), interval.isFinite, interval > 0 else { return nil }
         let hasUsage = fields.count >= 8
@@ -138,7 +143,8 @@ struct RunSample: Identifiable, Sendable {
             cpuSystemPercent: hasUsage ? Self.parsePercent(fields[5]) : nil,
             gpuActivePercent: hasUsage ? Self.parsePercent(fields[6]) : nil,
             gpuActiveThrough: hasUsage ? Double(fields[7]) : nil,
-            thermalState: hasThermal ? Int(fields[8]).flatMap { (0...3).contains($0) ? $0 : nil } : nil
+            thermalState: hasThermal ? Int(fields[8]).flatMap { (0...3).contains($0) ? $0 : nil } : nil,
+            telemetry: fields.count > 9 ? Telemetry(csvColumns: fields[9...]) : nil
         )
     }
 
@@ -194,6 +200,7 @@ struct RunReport: Identifiable, Sendable {
     let medianCPUUsage: Double?
     let medianGPUActivity: Double?
     let peakThermalState: Int?
+    let device: DeviceSummary?
     let files: [URL]
 
     init(record: RunRecord, samples: [RunSample], files: [URL]) {
@@ -209,6 +216,7 @@ struct RunReport: Identifiable, Sendable {
         medianCPUUsage = Self.median(samples.compactMap(\.cpuSystemPercent))
         medianGPUActivity = Self.median(samples.compactMap(\.gpuActivePercent))
         peakThermalState = samples.compactMap(\.thermalState).max()
+        device = DeviceSummary(samples: samples)
     }
 
     func throughput(for metric: RunMetric) -> Throughput? {
@@ -238,11 +246,53 @@ struct RunReport: Identifiable, Sendable {
         return Throughput(typical: typical, initial: median(initial), end: median(end))
     }
 
-    private static func median(_ readings: [Double]) -> Double? {
+    fileprivate static func median(_ readings: [Double]) -> Double? {
         guard !readings.isEmpty else { return nil }
         let sorted = readings.sorted()
         let mid = sorted.count / 2
         return sorted.count.isMultiple(of: 2) ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid]
+    }
+}
+
+/// What the device readings did over a run. Nil for runs recorded before 3.0.
+struct DeviceSummary: Sendable {
+    let medianUIFramesPerSecond: Double?
+    let medianAppCPU: Double?
+    let peakAppMemoryMB: Double?
+    let lowestAvailableMemoryMB: Double?
+    let medianBrightness: Double?
+    let batteryStart: Double?
+    let batteryEnd: Double?
+    /// Percentage points per hour. Only for runs of 10 minutes or more on battery power.
+    let batteryDrainPerHour: Double?
+    /// Power was connected or disconnected during the run.
+    let powerChanged: Bool
+    /// Low Power Mode was turned on or off during the run.
+    let lowPowerModeChanged: Bool
+
+    init?(samples: [RunSample]) {
+        let readings = samples.compactMap(\.telemetry)
+        guard !readings.isEmpty else { return nil }
+        medianUIFramesPerSecond = RunReport.median(readings.compactMap(\.uiFramesPerSecond))
+        medianAppCPU = RunReport.median(readings.compactMap(\.appCPUPercent))
+        peakAppMemoryMB = readings.compactMap(\.appMemoryMB).max()
+        lowestAvailableMemoryMB = readings.compactMap(\.availableMemoryMB).min()
+        medianBrightness = RunReport.median(readings.compactMap(\.brightnessPercent))
+
+        let battery = readings.compactMap(\.batteryPercent)
+        batteryStart = battery.first
+        batteryEnd = battery.last
+        let charging = readings.compactMap { $0.batteryState == nil || $0.batteryState == "unknown" ? nil : $0.isCharging }
+        powerChanged = Set(charging).count > 1
+        lowPowerModeChanged = Set(readings.compactMap(\.lowPowerMode)).count > 1
+
+        let duration = samples.last?.elapsedSeconds ?? 0
+        if let start = battery.first, let end = battery.last, duration >= 600,
+           !charging.contains(true) {
+            batteryDrainPerHour = (start - end) / (duration / 3_600)
+        } else {
+            batteryDrainPerHour = nil
+        }
     }
 }
 

@@ -46,6 +46,7 @@ final class BenchmarkModel {
 
     private var run: BenchmarkRun?
     private var session: UUID?
+    @ObservationIgnored private var probe: DeviceProbe?
     @ObservationIgnored private var restored = false
     @ObservationIgnored private var previousIdleTimer = false
     @ObservationIgnored private var backgroundTask = UIBackgroundTaskIdentifier.invalid
@@ -71,8 +72,11 @@ final class BenchmarkModel {
             durationSeconds: durationSeconds, cpuEnabled: cpuEnabled, gpuEnabled: gpuEnabled,
             display: environment.display ?? .fallback
         )
+        let nextProbe = DeviceProbe()
+        nextProbe.start()
+        probe = nextProbe
         let nextRun = BenchmarkRun(
-            configuration: configuration, environment: environment
+            configuration: configuration, environment: environment, readings: nextProbe.readings
         ) { [weak self] event in
             Task { @MainActor [weak self] in
                 self?.receive(event, id: id)
@@ -119,6 +123,8 @@ final class BenchmarkModel {
             if let report { self.report = report }
             if let error { message = error }
             UIApplication.shared.isIdleTimerDisabled = previousIdleTimer
+            probe?.stop()
+            probe = nil
             endBackgroundTask()
             run = nil
             session = nil
@@ -360,7 +366,17 @@ private struct BenchmarkScreen: View {
                         )
                         .accessibilityHint("根据本次压测的 Metal 命令执行时间估算")
                     }
-                    ThermalReading(title: "设备温度状态", level: latest?.thermalState)
+                    ValueReading.thermal(title: "设备温度状态", level: latest?.thermalState)
+                    let device = latest?.telemetry
+                    UtilizationReading(
+                        title: "本 App CPU 占用率", percent: device?.appCPUPercent, color: DashboardColors.cpu
+                    )
+                    ValueReading(
+                        title: "界面帧率",
+                        value: device?.uiFramesPerSecond.map { "\(number($0)) / \(maximumFPS) fps" }
+                    )
+                    ValueReading(title: "电量", value: device.flatMap(batteryText))
+                    ValueReading(title: "App 内存", value: device?.appMemoryMB.map(memoryText))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -387,8 +403,11 @@ private struct BenchmarkScreen: View {
                     )
                 }
             }
+            CurveCard(samples: model.samples)
         }
     }
+
+    private var maximumFPS: Int { DisplayInfo.current.maximumFramesPerSecond }
 
     private func reportView(_ report: RunReport) -> some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -425,10 +444,13 @@ private struct BenchmarkScreen: View {
                         UtilizationReading(title: "本次 GPU 活跃率中位数", percent: gpu, color: DashboardColors.gpu)
                     }
                     if let thermal = report.peakThermalState {
-                        ThermalReading(title: "最高温度状态", level: thermal)
+                        ValueReading.thermal(title: "最高温度状态", level: thermal)
                     }
                 }
                 .dashboardPanel()
+            }
+            if let device = report.device {
+                deviceSummary(device)
             }
             LazyVGrid(columns: columns, spacing: 14) {
                 ForEach(RunMetric.allCases.filter { $0.isEnabled(in: report.record.configuration) }) { metric in
@@ -444,8 +466,52 @@ private struct BenchmarkScreen: View {
                     )
                 }
             }
+            CurveCard(samples: report.chartSamples)
         }
         .accessibilityIdentifier("run-report")
+    }
+
+    private func deviceSummary(_ device: DeviceSummary) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("设备数据")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: columns, spacing: 12) {
+                if let cpu = device.medianAppCPU {
+                    UtilizationReading(title: "本 App CPU 占用率中位数", percent: cpu, color: DashboardColors.cpu)
+                }
+                if let fps = device.medianUIFramesPerSecond {
+                    ValueReading(title: "界面帧率中位数", value: "\(number(fps)) fps")
+                }
+                if let memory = device.peakAppMemoryMB {
+                    ValueReading(title: "App 内存峰值", value: memoryText(memory))
+                }
+                if let available = device.lowestAvailableMemoryMB {
+                    ValueReading(title: "可用内存最低", value: memoryText(available))
+                }
+                if let start = device.batteryStart, let end = device.batteryEnd {
+                    ValueReading(title: "电量", value: batteryChange(start: start, end: end))
+                }
+                if let drain = device.batteryDrainPerHour {
+                    ValueReading(title: "耗电速度", value: "约 \(number(drain))% / 小时")
+                }
+                if let brightness = device.medianBrightness {
+                    ValueReading(title: "屏幕亮度", value: "\(number(brightness))%")
+                }
+            }
+            let changes = [
+                device.powerChanged ? "测试中接入或断开了电源" : nil,
+                device.lowPowerModeChanged ? "测试中切换了低电量模式" : nil
+            ].compactMap { $0 }
+            if !changes.isEmpty {
+                Text(changes.joined(separator: "  ·  "))
+                    .font(.footnote)
+                    .foregroundStyle(.yellow)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dashboardPanel()
+        .accessibilityIdentifier("device-summary-panel")
     }
 
     /// "2868 × 1320  ·  约 34.1 百万像素/秒". Pixel throughput compares GPUs across screen sizes.
@@ -465,9 +531,21 @@ private struct BenchmarkScreen: View {
     }
 }
 
-private struct ThermalReading: View {
+private struct ValueReading: View {
     let title: String
-    let level: Int?
+    let value: String?
+    var color: Color = .white
+
+    static func thermal(title: String, level: Int?) -> ValueReading {
+        let color: Color = switch level {
+        case nil: DashboardColors.muted
+        case 0?: DashboardColors.cpu
+        case 1?: .yellow
+        case 2?: .orange
+        default: .red
+        }
+        return ValueReading(title: title, value: level.map(ThermalLevel.title), color: color)
+    }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -475,21 +553,12 @@ private struct ThermalReading: View {
                 .font(.subheadline)
                 .foregroundStyle(DashboardColors.muted)
             Spacer(minLength: 4)
-            Text(level.map(ThermalLevel.title) ?? "—")
-                .font(.headline)
-                .foregroundStyle(color)
+            Text(value ?? "—")
+                .font(.headline.monospacedDigit())
+                .foregroundStyle(value == nil ? DashboardColors.muted : color)
+                .contentTransition(.numericText())
         }
         .accessibilityElement(children: .combine)
-    }
-
-    private var color: Color {
-        switch level {
-        case nil: DashboardColors.muted
-        case 0?: DashboardColors.cpu
-        case 1?: .yellow
-        case 2?: .orange
-        default: .red
-        }
     }
 }
 
@@ -528,13 +597,6 @@ private struct MetricCard: View {
     var period: String?
     var detail: String?
 
-    /// From the start of the first sample to the last one, so the line fills the chart's width.
-    private var timeDomain: ClosedRange<Double> {
-        let start = samples.first.map { max(0, $0.elapsedSeconds - $0.intervalSeconds) } ?? 0
-        let end = samples.last?.elapsedSeconds ?? 0
-        return start...max(end, start + 1)
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(metric.title)
@@ -569,34 +631,160 @@ private struct MetricCard: View {
                     .font(.subheadline.weight(.semibold).monospacedDigit())
                     .foregroundStyle(metric.color)
             }
-            if samples.count >= 2 {
-                Chart(samples) { sample in
-                    if let rate = metric.throughput(sample) {
-                        LineMark(
-                            x: .value("经过时间", sample.elapsedSeconds),
-                            y: .value(metric.unit, rate)
-                        )
-                        .foregroundStyle(metric.color)
-                        .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                    }
-                }
-                .chartXAxis {
-                    AxisMarks(values: .automatic(desiredCount: 3)) { value in
-                        AxisGridLine()
-                        if let seconds = value.as(Double.self) {
-                            AxisValueLabel { Text(timeLabel(seconds)).monospacedDigit() }
-                        }
-                    }
-                }
-                .chartXScale(domain: timeDomain)
-                .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) }
-                .frame(height: 115)
+            CurveChart(samples: samples, unit: metric.unit, color: metric.color) { metric.throughput($0) }
                 .accessibilityLabel("\(metric.title) 吞吐曲线")
-                .padding(.top, 3)
-            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .dashboardPanel()
+    }
+}
+
+/// A recorded series that the curve card can plot.
+private enum CurveSeries: String, CaseIterable, Identifiable {
+    case systemCPU, appCPU, gpuActive, uiFPS, thermal, battery, appMemory, availableMemory, brightness
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .systemCPU: "整机 CPU 占用率"
+        case .appCPU: "本 App CPU 占用率"
+        case .gpuActive: "GPU 活跃率"
+        case .uiFPS: "界面帧率"
+        case .thermal: "温度状态"
+        case .battery: "电量"
+        case .appMemory: "App 内存"
+        case .availableMemory: "可用内存"
+        case .brightness: "屏幕亮度"
+        }
+    }
+
+    var unit: String {
+        switch self {
+        case .systemCPU, .appCPU, .gpuActive, .battery, .brightness: "%"
+        case .uiFPS: "fps"
+        case .thermal: "级"
+        case .appMemory, .availableMemory: "MB"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .systemCPU, .appCPU: DashboardColors.cpu
+        case .gpuActive, .uiFPS: DashboardColors.gpu
+        case .thermal: .orange
+        case .battery: .green
+        case .appMemory, .availableMemory: .purple
+        case .brightness: .yellow
+        }
+    }
+
+    /// Fixed ranges keep percentages and the thermal scale from zooming in on noise.
+    var range: ClosedRange<Double>? {
+        switch self {
+        case .systemCPU, .appCPU, .gpuActive, .battery, .brightness: 0...100
+        case .thermal: 0...3
+        case .uiFPS, .appMemory, .availableMemory: nil
+        }
+    }
+
+    func value(_ sample: RunSample) -> Double? {
+        switch self {
+        case .systemCPU: sample.cpuSystemPercent
+        case .appCPU: sample.telemetry?.appCPUPercent
+        case .gpuActive: sample.gpuActivePercent
+        case .uiFPS: sample.telemetry?.uiFramesPerSecond
+        case .thermal: sample.thermalState.map(Double.init)
+        case .battery: sample.telemetry?.batteryPercent
+        case .appMemory: sample.telemetry?.appMemoryMB
+        case .availableMemory: sample.telemetry?.availableMemoryMB
+        case .brightness: sample.telemetry?.brightnessPercent
+        }
+    }
+}
+
+/// Plots any recorded series; the menu lists only the series this run has values for.
+private struct CurveCard: View {
+    let samples: [RunSample]
+    @State private var selection = CurveSeries.uiFPS
+
+    private var available: [CurveSeries] {
+        CurveSeries.allCases.filter { series in samples.contains { series.value($0) != nil } }
+    }
+
+    var body: some View {
+        let options = available
+        if let series = options.contains(selection) ? selection : options.first {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("性能曲线")
+                        .font(.headline)
+                    Spacer()
+                    Picker("曲线", selection: $selection) {
+                        ForEach(options) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    .tint(series.color)
+                    .accessibilityIdentifier("curve-series")
+                }
+                CurveChart(samples: samples, unit: series.unit, color: series.color, range: series.range) {
+                    series.value($0)
+                }
+                .accessibilityLabel("\(series.title) 曲线")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .dashboardPanel()
+            .onAppear { selection = series }
+        }
+    }
+}
+
+private struct CurveChart: View {
+    let samples: [RunSample]
+    let unit: String
+    let color: Color
+    var range: ClosedRange<Double>?
+    let value: (RunSample) -> Double?
+
+    /// From the start of the first sample to the last one, so the line fills the chart's width.
+    private var timeDomain: ClosedRange<Double> {
+        let start = samples.first.map { max(0, $0.elapsedSeconds - $0.intervalSeconds) } ?? 0
+        let end = samples.last?.elapsedSeconds ?? 0
+        return start...max(end, start + 1)
+    }
+
+    var body: some View {
+        if samples.count >= 2 {
+            Chart(samples) { sample in
+                if let reading = value(sample) {
+                    LineMark(
+                        x: .value("经过时间", sample.elapsedSeconds),
+                        y: .value(unit, reading)
+                    )
+                    .foregroundStyle(color)
+                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                }
+            }
+            .chartXAxis {
+                AxisMarks(values: .automatic(desiredCount: 3)) { value in
+                    AxisGridLine()
+                    if let seconds = value.as(Double.self) {
+                        AxisValueLabel { Text(timeLabel(seconds)).monospacedDigit() }
+                    }
+                }
+            }
+            .chartXScale(domain: timeDomain)
+            .chartYScale(domain: range ?? automaticRange)
+            .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) }
+            .frame(height: 115)
+            .padding(.top, 3)
+        }
+    }
+
+    /// Starts at zero like the fixed ranges, with headroom above the highest reading.
+    private var automaticRange: ClosedRange<Double> {
+        let highest = samples.compactMap(value).max() ?? 1
+        return 0...max(1, highest * 1.15)
     }
 }
 
@@ -614,6 +802,25 @@ private extension View {
                     .allowsHitTesting(false)
             }
     }
+}
+
+/// "850 MB" or "1.2 GB".
+private func memoryText(_ megabytes: Double) -> String {
+    megabytes >= 1_024 ? "\(number(megabytes / 1_024)) GB" : "\(Int(megabytes.rounded())) MB"
+}
+
+/// "86%" or "86% · 充电中".
+private func batteryText(_ telemetry: Telemetry) -> String? {
+    guard let percent = telemetry.batteryPercent else { return nil }
+    return telemetry.isCharging ? "\(number(percent))%  ·  充电中" : "\(number(percent))%"
+}
+
+/// "100% → 92%（−8）".
+private func batteryChange(start: Double, end: Double) -> String {
+    let change = end - start
+    guard abs(change) >= 0.5 else { return "\(number(end))%（无变化）" }
+    let sign = change < 0 ? "−" : "+"
+    return "\(number(start))% → \(number(end))%（\(sign)\(number(abs(change)))）"
 }
 
 private func number(_ reading: Double) -> String {
