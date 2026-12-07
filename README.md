@@ -19,6 +19,11 @@
   - 給出全程中位數；測試滿 6 分鐘時，另給出末段保持率。
   - 曲線圖可以切換顯示各項數據。
   - `run.json` 和 `samples.csv` 可以直接分享。
+- **歷史紀錄與比較**：
+  - 報告右上角的「歷史紀錄」列出所有儲存的測試，可以開啟任何一次的報告，也可以刪除。
+  - 選一次測試當作比較對象後，報告會用虛線疊上它的曲線，並列出 CPU、GPU 吞吐量的差異百分比。
+  - 比較對象會保留到手動移除，適合當作基準，例如比較升級系統前後、接不接電源或不同溫度下的結果。
+  - 負載版本不同時不比較吞吐量；GPU 解析度不同時，GPU 改用每秒百萬像素比較。
 
 ## 裝置資料
 
@@ -80,14 +85,14 @@ open PerfCurve.xcodeproj
 | 路徑 | 內容 |
 | --- | --- |
 | `App/PerfCurveApp.swift` | App 進入點和測試流程狀態 |
-| `App/BenchmarkScreen.swift` | 全部介面：設定、測試中、報告和曲線圖 |
+| `App/BenchmarkScreen.swift` | 全部介面：設定、測試中、報告、曲線圖、歷史紀錄和比較 |
 | `App/Localization.swift` | App 內的語言選擇和字串查詢 |
 | `App/Localizable.xcstrings` | 介面字串（繁中、簡中、英文） |
 | `App/InfoPlist.xcstrings` | 主畫面上的 App 名稱 |
 | `App/Info.plist` | 建置設定無法產生的 Info.plist 鍵：讓 iPhone 的 ProMotion 螢幕以 120 Hz 更新 |
 | `App/BenchmarkRun.swift` | CPU、GPU 負載排程和逐秒取樣 |
 | `App/Telemetry.swift` | 裝置資料：本 App CPU 與記憶體、可用記憶體、電量、亮度、介面影格率 |
-| `App/RunFiles.swift` | 測試設定、紀錄格式、CSV 讀寫和報告統計 |
+| `App/RunFiles.swift` | 測試設定、紀錄格式、CSV 讀寫、報告統計，以及歷史紀錄的列出和刪除 |
 | `App/DeviceInfo.swift` | 機型、晶片、核心數和螢幕辨識，以及測試環境和溫度狀態 |
 | `App/DeviceModels.swift` | 型號識別碼與名稱的對照表（由指令碼產生） |
 | `App/StressMatrix.c` | NEON 矩陣乘法負載 |
@@ -107,7 +112,7 @@ open PerfCurve.xcodeproj
 
 ## 測試紀錄
 
-每次測試儲存在 App 沙盒的 `Application Support/StressTestRuns/<UUID>/` 下。資料夾沿用舊名，升級前的紀錄因此可以繼續讀取。
+每次測試儲存在 App 沙盒的 `Application Support/StressTestRuns/<UUID>/` 下。資料夾沿用舊名，升級前的紀錄因此可以繼續讀取。在「歷史紀錄」中刪除測試時，整個資料夾會被移除。
 
 `run.json` 記錄以下內容：
 

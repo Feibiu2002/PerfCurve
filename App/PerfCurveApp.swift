@@ -31,7 +31,14 @@ final class BenchmarkModel {
 
     private(set) var phase: Phase = .loading
     private(set) var samples: [RunSample] = []
+    /// The run the report shows: the latest one unless another was picked from the history.
     private(set) var report: RunReport?
+    /// A saved run drawn beside the report's, kept across new runs so it can serve as a baseline.
+    private(set) var comparison: RunReport?
+    /// Saved runs, newest first.
+    private(set) var history: [RunEntry] = []
+    /// The newest saved run. Set as soon as a run finishes, before the history is read again.
+    private(set) var latestID: UUID?
     var message: String?
     var configuration: RunConfiguration? { run?.configuration }
 
@@ -46,11 +53,70 @@ final class BenchmarkModel {
         guard !restored else { return }
         restored = true
         do {
-            report = try await Task.detached(priority: .utility) { try RunFiles.latest() }.value
+            let (entries, latest) = try await Task.detached(priority: .utility) {
+                let entries = try RunFiles.entries()
+                return (entries, try entries.first.map { try RunFiles.report($0) })
+            }.value
+            history = entries
+            latestID = entries.first?.id
+            report = latest
         } catch {
             message = error.localizedDescription
         }
         phase = .ready
+    }
+
+    // History actions read and delete run folders, so they wait while a run is writing one.
+
+    func refreshHistory() async {
+        guard phase == .ready else { return }
+        do {
+            history = try await Task.detached(priority: .userInitiated) { try RunFiles.entries() }.value
+            latestID = history.first?.id
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    func show(_ entry: RunEntry) async {
+        guard phase == .ready, let loaded = await load(entry) else { return }
+        report = loaded
+        if comparison?.id == loaded.id { comparison = nil }
+    }
+
+    func compare(with entry: RunEntry) async {
+        guard phase == .ready, entry.id != report?.id, let loaded = await load(entry) else { return }
+        comparison = loaded
+    }
+
+    func clearComparison() {
+        comparison = nil
+    }
+
+    func delete(_ entry: RunEntry) async {
+        guard phase == .ready else { return }
+        do {
+            try await Task.detached(priority: .userInitiated) { try RunFiles.delete(entry) }.value
+        } catch {
+            message = error.localizedDescription
+            return
+        }
+        history.removeAll { $0.id == entry.id }
+        latestID = history.first?.id
+        if comparison?.id == entry.id { comparison = nil }
+        if report?.id == entry.id {
+            report = nil
+            if let latest = history.first { report = await load(latest) }
+        }
+    }
+
+    private func load(_ entry: RunEntry) async -> RunReport? {
+        do {
+            return try await Task.detached(priority: .userInitiated) { try RunFiles.report(entry) }.value
+        } catch {
+            message = error.localizedDescription
+            return nil
+        }
     }
 
     func start(durationSeconds: Int, cpuEnabled: Bool, gpuEnabled: Bool) {
@@ -111,7 +177,10 @@ final class BenchmarkModel {
         case .sample(let samples):
             self.samples = samples
         case .finished(let report, let error):
-            if let report { self.report = report }
+            if let report {
+                self.report = report
+                latestID = report.id
+            }
             if let error { message = error }
             UIApplication.shared.isIdleTimerDisabled = previousIdleTimer
             probe?.stop()
@@ -120,6 +189,7 @@ final class BenchmarkModel {
             run = nil
             session = nil
             phase = .ready
+            Task { await refreshHistory() }
         }
     }
 

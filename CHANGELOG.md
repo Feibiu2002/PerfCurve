@@ -2,6 +2,22 @@
 
 本檔案記錄每個版本的重要變化。格式參考 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/)，版本號遵循[語意化版本](https://semver.org/lang/zh-TW/)。
 
+## [Unreleased]
+
+### 新增
+
+- 歷史紀錄：報告右上角的「歷史紀錄」按鈕會列出所有儲存的測試，由新到舊排列。在清單中可以：
+  - 點一下，開啟那次測試的報告；
+  - 按「比較」，把那次測試設為比較對象；
+  - 向左滑動或長按來刪除。刪除前會先確認，紀錄和 CSV 會一起永久刪除。
+- 比較：設定比較對象後，報告會：
+  - 在 CPU、GPU 和曲線圖上，用淡色虛線畫出比較對象的曲線；
+  - 在 CPU 和 GPU 卡片列出比較對象的數值，以及本次與它相差的百分比。兩次測試都有最後五分鐘時比較最後五分鐘的中位數，否則比較全程中位數；
+  - 負載版本不同時，不比較吞吐量；
+  - GPU 解析度不同時，GPU 改用每秒百萬像素比較，不畫 GPU 虛線。
+- 比較對象會一直保留到手動移除，之後的新測試也會和它比較，可以當作基準。
+- 報告會顯示測試的開始時間。
+
 ## [3.0.0] - 2026-12-08
 
 ### 新增
@@ -79,6 +95,7 @@
 
 - 首次公開發布：只支援 iPad，包含 6 執行緒 CPU 負載、Metal GPU 負載、即時圖表和 CSV 匯出。
 
+[Unreleased]: https://github.com/Feibiu2002/PerfCurve/compare/v3.0.0...HEAD
 [3.0.0]: https://github.com/Feibiu2002/PerfCurve/compare/v2.0.0...v3.0.0
 [2.0.0]: https://github.com/Feibiu2002/PerfCurve/compare/v1.2.0...v2.0.0
 [1.2.0]: https://github.com/Feibiu2002/PerfCurve/releases/tag/v1.2.0

@@ -172,6 +172,19 @@ enum RunMetric: String, Identifiable, CaseIterable, Sendable {
         let count = self == .cpu ? sample.cpuBatches : sample.gpuFrames
         return count.map { Double($0) / sample.intervalSeconds }
     }
+
+    /// Both runs ran this load with the same workload version, so their work per batch or per
+    /// pixel matches.
+    func sharesWorkload(_ first: RunConfiguration, _ second: RunConfiguration) -> Bool {
+        isEnabled(in: first) && isEnabled(in: second) && first.workloadVersion == second.workloadVersion
+    }
+
+    /// Batches or frames per second from the two runs can be compared directly. GPU frames also
+    /// need the same resolution; across resolutions, compare megapixels per second instead.
+    func isComparable(_ first: RunConfiguration, _ second: RunConfiguration) -> Bool {
+        sharesWorkload(first, second)
+            && (self == .cpu || (first.gpuWidth == second.gpuWidth && first.gpuHeight == second.gpuHeight))
+    }
 }
 
 struct RunReport: Identifiable, Sendable {
@@ -290,6 +303,13 @@ struct DeviceSummary: Sendable {
     }
 }
 
+/// A saved run as the history lists it, before its samples are read.
+struct RunEntry: Identifiable, Sendable {
+    var id: UUID { record.id }
+    let record: RunRecord
+    let folder: URL
+}
+
 // One run owns one file handle. All mutations happen on the run's serial queue.
 final class RunFiles {
     private let folder: URL
@@ -348,20 +368,26 @@ final class RunFiles {
         return try Self.report(record: record, recordURL: recordURL, sampleURL: sampleURL)
     }
 
-    static func latest() throws -> RunReport? {
+    /// Every saved run, newest first. Reads only each run's run.json, so listing stays quick.
+    /// Call only while no run is in progress: an unfinished record reads as interrupted.
+    static func entries() throws -> [RunEntry] {
         let folders = try FileManager.default.contentsOfDirectory(
             at: root(), includingPropertiesForKeys: nil, options: .skipsHiddenFiles
         )
-        let records = folders.compactMap { folder -> (RunRecord, URL)? in
-            let url = folder.appending(path: "run.json")
-            guard let data = try? Data(contentsOf: url),
+        return folders.compactMap { folder -> RunEntry? in
+            guard let data = try? Data(contentsOf: folder.appending(path: "run.json")),
                   let record = try? decoder().decode(RunRecord.self, from: data) else { return nil }
-            return (record, folder)
+            return RunEntry(record: record, folder: folder)
         }
-        guard let (saved, folder) = records.max(by: { $0.0.startedAt < $1.0.startedAt }) else { return nil }
-        var record = saved
-        let recordURL = folder.appending(path: "run.json")
-        let sampleURL = folder.appending(path: "samples.csv")
+        .sorted { $0.record.startedAt > $1.record.startedAt }
+    }
+
+    /// Loads a saved run's samples. A run that never finished, because the app was closed or
+    /// crashed, is marked as interrupted at its last complete sample.
+    static func report(_ entry: RunEntry) throws -> RunReport {
+        var record = entry.record
+        let recordURL = entry.folder.appending(path: "run.json")
+        let sampleURL = entry.folder.appending(path: "samples.csv")
         if record.stopReason == nil { try discardPartialRow(at: sampleURL) }
         let samples = try readSamples(at: sampleURL)
 
@@ -373,6 +399,11 @@ final class RunFiles {
             try write(record, to: recordURL)
         }
         return RunReport(record: record, samples: samples, files: [sampleURL, recordURL])
+    }
+
+    /// Permanently removes a saved run's folder.
+    static func delete(_ entry: RunEntry) throws {
+        try FileManager.default.removeItem(at: entry.folder)
     }
 
     private func flush() throws {

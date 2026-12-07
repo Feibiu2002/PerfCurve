@@ -28,6 +28,7 @@ struct BenchmarkScreen: View {
     @State private var gpuEnabled = true
     @State private var duration = TestDuration.twenty
     @State private var customMinutes = ""
+    @State private var showingHistory = false
     @FocusState private var editingDuration: Bool
 
     private let columns = [GridItem(.adaptive(minimum: 310), spacing: 14, alignment: .top)]
@@ -96,6 +97,12 @@ struct BenchmarkScreen: View {
             Button(t("common.ok"), role: .cancel) { model.message = nil }
         } message: {
             Text(model.message ?? "")
+        }
+        .sheet(isPresented: $showingHistory) {
+            HistorySheet(model: model)
+                .environment(\.language, language)
+                .environment(\.locale, language.locale)
+                .preferredColorScheme(.dark)
         }
     }
 
@@ -306,27 +313,39 @@ struct BenchmarkScreen: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(t("report.title"))
+                    Text(t(report.id == model.latestID ? "report.title" : "report.titleSaved"))
                         .font(.headline)
                         .accessibilityAddTraits(.isHeader)
                     let record = report.record
-                    let reason = record.stopReason?.title(t) ?? t("report.saved")
-                    let duration = timeLabel(record.elapsedSeconds ?? 0)
-                    Text(t("report.summary", reason, duration, record.configuration.workloadVersion))
+                    Text(runSummary(record, t))
                         .font(.subheadline.monospacedDigit())
                         .foregroundStyle(DashboardColors.muted)
-                    Text(recordContext(record))
+                    Text(runContext(record, t))
                         .font(.footnote)
                         .foregroundStyle(DashboardColors.muted)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("run-context")
                 }
                 Spacer()
-                ShareLink(items: report.files) {
-                    Label(t("report.export"), systemImage: "square.and.arrow.up")
+                HStack(spacing: 8) {
+                    Button {
+                        showingHistory = true
+                    } label: {
+                        Label(t("history.title"), systemImage: "clock.arrow.circlepath")
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("history-button")
+                    ShareLink(items: report.files) {
+                        Label(t("report.export"), systemImage: "square.and.arrow.up")
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("export-report")
                 }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier("export-report")
+                // Two titled buttons leave too little room for the run's details on an iPhone.
+                .labelStyle(AdaptiveLabelStyle(iconOnly: horizontalSizeClass == .compact))
+            }
+            if let comparison = model.comparison {
+                comparisonPanel(report, comparison)
             }
             if report.medianCPUUsage != nil || report.medianGPUActivity != nil || report.peakThermalState != nil {
                 LazyVGrid(columns: columns, spacing: 12) {
@@ -347,21 +366,113 @@ struct BenchmarkScreen: View {
             }
             LazyVGrid(columns: columns, spacing: 14) {
                 ForEach(RunMetric.allCases.filter { $0.isEnabled(in: report.record.configuration) }) { metric in
-                    let statistics = report.throughput(for: metric)
-                    let value = statistics?.end ?? statistics?.typical
-                    MetricCard(
-                        metric: metric, samples: report.chartSamples,
-                        value: value,
-                        gpuMilliseconds: nil,
-                        retention: statistics?.retention,
-                        period: t(statistics?.end == nil ? "report.periodAll" : "report.periodEnd"),
-                        detail: metric == .gpu ? gpuDetail(report.record.configuration, framesPerSecond: value) : nil
-                    )
+                    metricCard(metric, report: report, comparison: model.comparison)
                 }
             }
-            CurveCard(samples: report.chartSamples)
+            CurveCard(samples: report.chartSamples, comparison: model.comparison?.chartSamples)
         }
         .accessibilityIdentifier("run-report")
+    }
+
+    private func metricCard(_ metric: RunMetric, report: RunReport, comparison: RunReport?) -> some View {
+        let configuration = report.record.configuration
+        let statistics = report.throughput(for: metric)
+        // A comparison run with the same workload is measured over the same period as this one:
+        // the last five minutes when both runs have them, otherwise the whole run.
+        let other = comparison.flatMap { run in
+            metric.sharesWorkload(configuration, run.record.configuration) ? run.throughput(for: metric) : nil
+        }
+        let useEnd = statistics?.end != nil && (other == nil || other?.end != nil)
+        let value = useEnd ? statistics?.end : statistics?.typical
+        let otherValue = useEnd ? other?.end : other?.typical
+
+        var comparisonText: String?
+        var comparisonSamples: [RunSample]?
+        if let comparison, other != nil {
+            let otherConfiguration = comparison.record.configuration
+            if metric.isComparable(configuration, otherConfiguration) {
+                comparisonText = comparisonLine(key: "compare.value", value: value, other: otherValue)
+                comparisonSamples = comparison.chartSamples
+            } else if metric == .gpu {
+                // Different resolutions: frames differ in size, pixels per second do not.
+                comparisonText = comparisonLine(
+                    key: "compare.pixels",
+                    value: value.map { $0 * Double(configuration.gpuPixelsPerFrame) / 1_000_000 },
+                    other: otherValue.map { $0 * Double(otherConfiguration.gpuPixelsPerFrame) / 1_000_000 }
+                )
+            }
+        }
+
+        return MetricCard(
+            metric: metric, samples: report.chartSamples,
+            value: value,
+            gpuMilliseconds: nil,
+            retention: statistics?.retention,
+            period: t(useEnd ? "report.periodEnd" : "report.periodAll"),
+            detail: metric == .gpu ? gpuDetail(configuration, framesPerSecond: value) : nil,
+            comparison: comparisonText,
+            comparisonSamples: comparisonSamples
+        )
+    }
+
+    /// "Comparison 1,300 (+12%)": the comparison run's value and how this run differs from it.
+    private func comparisonLine(key: String, value: Double?, other: Double?) -> String? {
+        guard let value, let other, other > 0 else { return nil }
+        let change = ((value - other) / other * 1_000).rounded() / 10
+        let signed = change > 0 ? "+\(number(change))%" : change < 0 ? "−\(number(-change))%" : "0%"
+        return t(key, number(other), signed)
+    }
+
+    private func comparisonPanel(_ report: RunReport, _ comparison: RunReport) -> some View {
+        let mine = report.record.configuration
+        let theirs = comparison.record.configuration
+        let note: String? =
+            if mine.workloadVersion != theirs.workloadVersion { t("compare.workloadDiffers") }
+            else if RunMetric.gpu.sharesWorkload(mine, theirs) && !RunMetric.gpu.isComparable(mine, theirs) {
+                t("compare.resolutionDiffers")
+            } else { nil }
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(t("compare.title"))
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button {
+                    model.clearComparison()
+                } label: {
+                    Label(t("compare.remove"), systemImage: "xmark.circle.fill")
+                        .labelStyle(.iconOnly)
+                        .font(.title3)
+                        .foregroundStyle(DashboardColors.muted)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("clear-comparison")
+            }
+            Text(runSummary(comparison.record, t))
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(DashboardColors.muted)
+            Text(runContext(comparison.record, t))
+                .font(.footnote)
+                .foregroundStyle(DashboardColors.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 14) {
+                Label { Text(t("compare.this")) } icon: { LegendSwatch(dashed: false) }
+                Label { Text(t("compare.other")) } icon: { LegendSwatch(dashed: true) }
+            }
+            .font(.caption)
+            .foregroundStyle(DashboardColors.muted)
+            .accessibilityHidden(true)
+            if let note {
+                Text(note)
+                    .font(.footnote)
+                    .foregroundStyle(.yellow)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dashboardPanel(tint: DashboardColors.gpu.opacity(0.38))
+        .accessibilityIdentifier("comparison-panel")
     }
 
     private func deviceSummary(_ device: DeviceSummary) -> some View {
@@ -414,13 +525,22 @@ struct BenchmarkScreen: View {
         let megapixels = framesPerSecond * Double(configuration.gpuPixelsPerFrame) / 1_000_000
         return t("report.gpuPixels", size, number(megapixels))
     }
+}
 
-    /// "iPhone 18 Pro Max  ·  v3.0.0 (5)  ·  On power". Records from 1.x carry only the hardware identifier.
-    private func recordContext(_ record: RunRecord) -> String {
-        let device = record.device?.displayName(t) ?? DeviceModels.names[record.deviceModel] ?? record.deviceModel
-        let version = record.appBuild.map { "v\(record.appVersion) (\($0))" } ?? "v\(record.appVersion)"
-        return ([device, version] + (record.environment?.notes(t) ?? [])).joined(separator: "  ·  ")
-    }
+/// "Completed  ·  20:00  ·  Workload v4". A record without a stop reason never finished.
+private func runSummary(_ record: RunRecord, _ t: AppLanguage) -> String {
+    let reason = record.stopReason?.title(t) ?? StopReason.interrupted.title(t)
+    return t("report.summary", reason, timeLabel(record.elapsedSeconds ?? 0), record.configuration.workloadVersion)
+}
+
+/// "Dec 8, 1:59 AM  ·  iPhone 18 Pro Max  ·  v3.0.0 (5)  ·  On power". Records from 1.x carry only
+/// the hardware identifier.
+private func runContext(_ record: RunRecord, _ t: AppLanguage, date: Bool = true, notes: Bool = true) -> String {
+    let started = date ? [record.startedAt.formatted(.dateTime.month().day().hour().minute().locale(t.locale))] : []
+    let device = record.device?.displayName(t) ?? DeviceModels.names[record.deviceModel] ?? record.deviceModel
+    let version = record.appBuild.map { "v\(record.appVersion) (\($0))" } ?? "v\(record.appVersion)"
+    let conditions = notes ? record.environment?.notes(t) ?? [] : []
+    return (started + [device, version] + conditions).joined(separator: "  ·  ")
 }
 
 private struct ValueReading: View {
@@ -488,6 +608,8 @@ private struct MetricCard: View {
     var retention: Double?
     var period: String?
     var detail: String?
+    var comparison: String?
+    var comparisonSamples: [RunSample]?
     @Environment(\.language) private var t
 
     var body: some View {
@@ -524,7 +646,15 @@ private struct MetricCard: View {
                     .font(.subheadline.weight(.semibold).monospacedDigit())
                     .foregroundStyle(metric.color)
             }
-            CurveChart(samples: samples, unit: metric.unit(t), color: metric.color) { metric.throughput($0) }
+            if let comparison {
+                Text(comparison)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(DashboardColors.muted)
+                    .accessibilityIdentifier("\(metric.rawValue)-comparison")
+            }
+            CurveChart(
+                samples: samples, unit: metric.unit(t), color: metric.color, comparison: comparisonSamples
+            ) { metric.throughput($0) }
                 .accessibilityLabel(t("chart.throughput", metric.title))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -587,6 +717,8 @@ private enum CurveSeries: String, CaseIterable, Identifiable {
 /// Plots any recorded series; the menu lists only the series this run has values for.
 private struct CurveCard: View {
     let samples: [RunSample]
+    /// Another run's samples, drawn dashed behind this run's.
+    var comparison: [RunSample]?
     @Environment(\.language) private var t
     @State private var selection = CurveSeries.uiFPS
 
@@ -609,7 +741,10 @@ private struct CurveCard: View {
                     .tint(series.color)
                     .accessibilityIdentifier("curve-series")
                 }
-                CurveChart(samples: samples, unit: series.unit(t), color: series.color, range: series.range) {
+                CurveChart(
+                    samples: samples, unit: series.unit(t), color: series.color, range: series.range,
+                    comparison: comparison
+                ) {
                     series.value($0)
                 }
                 .accessibilityLabel(t("chart.curve", series.title(t)))
@@ -626,6 +761,8 @@ private struct CurveChart: View {
     let unit: String
     let color: Color
     var range: ClosedRange<Double>?
+    /// Another run's samples, drawn as a fainter dashed line on the same scales.
+    var comparison: [RunSample]? = nil
     let value: (RunSample) -> Double?
     @Environment(\.language) private var t
 
@@ -634,16 +771,17 @@ private struct CurveChart: View {
     private struct Point {
         let seconds: Double
         let reading: Double
+        /// Separates the two runs: without a series of its own, each line takes the first line's style.
+        let run: Int
     }
 
     var body: some View {
         if samples.count >= 2 {
-            let points = samples.compactMap { sample in
-                value(sample).map { Point(seconds: sample.elapsedSeconds, reading: $0) }
-            }
-            let time = timeDomain
+            let points = plotted(samples, run: 0)
+            let otherPoints = comparison.map { plotted($0, run: 1) } ?? []
+            let time = Self.timeDomain([samples, comparison ?? []])
             let xTicks = [time.lowerBound, (time.lowerBound + time.upperBound) / 2, time.upperBound]
-            let yDomain = range ?? Self.automaticRange(points.map(\.reading))
+            let yDomain = range ?? Self.automaticRange((points + otherPoints).map(\.reading))
             let yTicks = Self.ticks(yDomain)
 
             // Swift Charts draws only the line and the grid. Its axis labels kept every earlier drawing
@@ -653,10 +791,21 @@ private struct CurveChart: View {
                 ValueAxisLabels(ticks: yTicks, domain: yDomain, height: Self.plotHeight)
                 VStack(spacing: 4) {
                     Chart {
+                        if !otherPoints.isEmpty {
+                            LinePlot(
+                                otherPoints, x: .value(t("chart.elapsed"), \.seconds), y: .value(unit, \.reading),
+                                series: .value("run", \.run)
+                            )
+                            .foregroundStyle(color.opacity(0.5))
+                            .lineStyle(Self.comparisonStroke)
+                        }
                         // One vectorized plot for the whole line rather than a LineMark per sample.
-                        LinePlot(points, x: .value(t("chart.elapsed"), \.seconds), y: .value(unit, \.reading))
-                            .foregroundStyle(color)
-                            .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                        LinePlot(
+                            points, x: .value(t("chart.elapsed"), \.seconds), y: .value(unit, \.reading),
+                            series: .value("run", \.run)
+                        )
+                        .foregroundStyle(color)
+                        .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                     }
                     .chartXScale(domain: time)
                     .chartYScale(domain: yDomain)
@@ -677,10 +826,20 @@ private struct CurveChart: View {
         }
     }
 
-    /// From the start of the first sample to the last one, so the line fills the chart's width.
-    private var timeDomain: ClosedRange<Double> {
-        let start = samples.first.map { max(0, $0.elapsedSeconds - $0.intervalSeconds) } ?? 0
-        let end = samples.last?.elapsedSeconds ?? 0
+    static let comparisonStroke = StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round, dash: [5, 4])
+
+    private func plotted(_ samples: [RunSample], run: Int) -> [Point] {
+        samples.compactMap { sample in
+            value(sample).map { Point(seconds: sample.elapsedSeconds, reading: $0, run: run) }
+        }
+    }
+
+    /// From the start of the earliest first sample to the latest last one, so the lines fill the
+    /// chart's width and two runs of different lengths share one time scale.
+    private static func timeDomain(_ runs: [[RunSample]]) -> ClosedRange<Double> {
+        let filled = runs.filter { !$0.isEmpty }
+        let start = filled.compactMap { $0.first.map { max(0, $0.elapsedSeconds - $0.intervalSeconds) } }.min() ?? 0
+        let end = filled.compactMap { $0.last?.elapsedSeconds }.max() ?? 0
         return start...max(end, start + 1)
     }
 
@@ -737,6 +896,156 @@ private struct ValueAxisLabels: View {
         let fraction = span > 0 ? (tick - domain.lowerBound) / span : 0
         let center = height * (1 - CGFloat(fraction))
         return min(max(0, center - lineHeight / 2), height - lineHeight)
+    }
+}
+
+/// A short line in the comparison legend: solid for this run, dashed for the comparison.
+private struct LegendSwatch: View {
+    let dashed: Bool
+
+    var body: some View {
+        Path { path in
+            path.move(to: CGPoint(x: 0, y: 5))
+            path.addLine(to: CGPoint(x: 22, y: 5))
+        }
+        .stroke(
+            DashboardColors.muted,
+            style: dashed ? CurveChart.comparisonStroke : StrokeStyle(lineWidth: 2, lineCap: .round)
+        )
+        .frame(width: 22, height: 10)
+    }
+}
+
+/// Shows only the icon when space is short; VoiceOver still reads the title.
+private struct AdaptiveLabelStyle: LabelStyle {
+    let iconOnly: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        if iconOnly {
+            Label(configuration).labelStyle(.iconOnly)
+        } else {
+            Label(configuration).labelStyle(.titleAndIcon)
+        }
+    }
+}
+
+/// Every saved run: open one in the report, pick one to compare with, or delete one.
+private struct HistorySheet: View {
+    let model: BenchmarkModel
+    @Environment(\.language) private var t
+    @Environment(\.dismiss) private var dismiss
+    @State private var pendingDelete: RunEntry?
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if model.history.isEmpty {
+                    ContentUnavailableView(t("history.empty"), systemImage: "clock")
+                } else {
+                    List {
+                        ForEach(model.history) { entry in
+                            row(entry)
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button(t("history.delete"), systemImage: "trash", role: .destructive) {
+                                        pendingDelete = entry
+                                    }
+                                }
+                                .contextMenu {
+                                    Button(t("history.delete"), systemImage: "trash", role: .destructive) {
+                                        pendingDelete = entry
+                                    }
+                                }
+                        }
+                    }
+                    .accessibilityIdentifier("history-list")
+                }
+            }
+            .navigationTitle(t("history.title"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(t("common.done")) { dismiss() }
+                        .accessibilityIdentifier("history-done")
+                }
+            }
+            .alert(
+                t("history.deleteTitle"),
+                isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+                presenting: pendingDelete
+            ) { entry in
+                Button(t("history.delete"), role: .destructive) {
+                    Task { await model.delete(entry) }
+                }
+                .accessibilityIdentifier("confirm-delete")
+                Button(t("common.cancel"), role: .cancel) {}
+            } message: { _ in
+                Text(t("history.deleteMessage"))
+            }
+        }
+        .task { await model.refreshHistory() }
+    }
+
+    private func row(_ entry: RunEntry) -> some View {
+        let isShown = entry.id == model.report?.id
+        let isCompared = entry.id == model.comparison?.id
+        return HStack(spacing: 12) {
+            Button {
+                Task {
+                    await model.show(entry)
+                    dismiss()
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text(entry.record.startedAt.formatted(
+                            .dateTime.year().month().day().hour().minute().locale(t.locale)
+                        ))
+                        .font(.headline)
+                        if isShown { badge(t("history.showing"), color: DashboardColors.cpu) }
+                        if isCompared { badge(t("history.comparing"), color: DashboardColors.gpu) }
+                    }
+                    Text(runSummary(entry.record, t))
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(DashboardColors.muted)
+                    Text(runContext(entry.record, t, date: false, notes: false))
+                        .font(.footnote)
+                        .foregroundStyle(DashboardColors.muted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("history-row")
+
+            Button {
+                Task {
+                    if isCompared {
+                        model.clearComparison()
+                    } else {
+                        await model.compare(with: entry)
+                    }
+                    dismiss()
+                }
+            } label: {
+                if isCompared {
+                    Label(t("compare.remove"), systemImage: "xmark").labelStyle(.iconOnly)
+                } else {
+                    Text(t("history.compare"))
+                }
+            }
+            .buttonStyle(.bordered)
+            .disabled(isShown)
+            .accessibilityIdentifier("history-compare")
+        }
+    }
+
+    private func badge(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .foregroundStyle(color)
+            .background(color.opacity(0.16), in: .capsule)
     }
 }
 
