@@ -1,84 +1,164 @@
-# 设备压测（iPadStressTest）
+# 性能曲線（PerfCurve）
 
-原生 iOS / iPadOS 压力测试 App。CPU（NEON 矩阵运算）和 GPU（Metal 离屏渲染）持续满载，实时显示吞吐量、占用率和温度状态，并把每次测试保存为可导出的 CSV。
+原生 iOS / iPadOS 效能測試 App。CPU（NEON 矩陣運算）和 GPU（Metal 離屏算繪）持續滿載，逐秒畫出吞吐量、使用率、溫度、電量和記憶體等曲線，並把每次測試儲存為可匯出的 CSV。
 
 ## 功能
 
-- **iPhone 和 iPad 通用**：竖屏、横屏和 iPad 分屏都能自适应布局。
-- **自动识别机型**：显示型号名称、芯片、CPU 核心数（性能核 + 能效核）和内存。
-- **按设备调整负载**：CPU 线程数等于设备的核心数。GPU 固定渲染 2560×1440 的两遍画面，便于不同设备之间比较。
-- **逐秒记录**：CPU 批次、GPU 帧数和每帧耗时、整机 CPU 占用率、本次 GPU 活跃率、系统温度状态。
-- **记录测试环境**：开始时是否开启低电量模式、是否连接电源、电量和温度状态。
-- **报告与导出**：给出全程中位数，测试满 6 分钟时还会给出末段保持率；`run.json` 和 `samples.csv` 可以直接分享。
+- **iPhone 和 iPad 通用**：直向、橫向和 iPad 分割畫面都會自動調整版面。
+- **自動辨識機型**：顯示型號名稱、晶片、CPU 核心數（效能核心 + 節能核心）和記憶體。
+- **依裝置調整負載**：
+  - CPU 執行緒數等於裝置的核心數。
+  - GPU 以螢幕的原生解析度算繪（長邊在前，與方向無關），例如 iPhone 18 Pro Max 是 2868 × 1320，13 吋 iPad Pro 是 2752 × 2064。
+  - 報告會把 GPU 吞吐量換算成每秒百萬像素，方便比較螢幕大小不同的裝置。
+- **三種語言**：預設繁體中文，可用右上角的選單即時切換成简体中文或 English。選擇會被記住，不受系統語言影響。
+- **逐秒記錄**：
+  - 負載本身：CPU 批次、GPU 影格與每影格耗時、整機 CPU 使用率、本次 GPU 活躍率、溫度狀態。
+  - 下方「裝置資料」列出的各項公開數據。
+- **記錄測試環境**：開始時的低耗電模式、電源、電量、溫度狀態，以及螢幕規格。
+- **報告與匯出**：
+  - 給出全程中位數；測試滿 6 分鐘時，另給出末段保持率。
+  - 曲線圖可以切換顯示各項數據。
+  - `run.json` 和 `samples.csv` 可以直接分享。
 
-## 环境要求
+## 裝置資料
 
-- Xcode 27 或更高版本
-- iOS / iPadOS 27.0 或更高版本的 iPhone、iPad，或者模拟器
+iOS 只開放部分系統數據給一般 App。性能曲線記錄以下可以公開取得的數據：
 
-## 构建
+| 數據 | 來源 | 說明 |
+| --- | --- | --- |
+| 整機 CPU 使用率 | `host_statistics`（`HOST_CPU_LOAD_INFO`） | 所有核心的平均使用率 |
+| 本 App CPU 使用率 | `getrusage` | 本 App 用掉的 CPU 時間，以全部核心為 100% |
+| 本次 GPU 活躍率 | Metal 指令緩衝區的 GPU 時間 | 只計入本次測試送出的工作 |
+| 溫度狀態 | `ProcessInfo.thermalState` | 四級：正常、偏熱、過熱、嚴重過熱 |
+| App 記憶體 | `task_info` 的 `phys_footprint` | 和 Xcode 記憶體量表相同的數字 |
+| 可用記憶體 | `os_proc_available_memory` | 本 App 被系統終止前還能使用多少記憶體；模擬器不提供 |
+| 電量和充電狀態 | `UIDevice` | 模擬器不提供 |
+| 低耗電模式 | `ProcessInfo.isLowPowerModeEnabled` | 測試中途切換也會被記錄 |
+| 螢幕亮度 | `UIScreen.brightness` | 開啟自動亮度時，可能在測試中變動 |
+| 介面影格率 | `CADisplayLink` | 主執行緒每秒實際畫出的影格數，上限是螢幕的最高更新率（ProMotion 為 120）。CPU 滿載時，這個數字會下降 |
+
+報告的「裝置資料」區塊會列出：
+
+- 介面影格率中位數和本 App CPU 使用率中位數。
+- App 記憶體峰值和可用記憶體最低值。
+- 電量變化和螢幕亮度。
+- 未接電源且測試滿 10 分鐘時，另外算出每小時耗電。
+- 測試中途接上或拔除電源、切換低耗電模式時，也會特別標出。
+
+**無法記錄的數據**：電池溫度、電流和功耗、CPU 與 GPU 時脈、晶片溫度，以及整機（包含其他 App）的 GPU 使用率。這些數據只能透過私有介面取得，App Store 的 App 不能使用。把裝置連接 Mac 時，可以用 Xcode Instruments 觀察其中一部分。
+
+## 環境需求
+
+- Xcode 27 或更新版本
+- iOS / iPadOS 27.0 或更新版本的 iPhone、iPad，或者模擬器
+
+## 建置
 
 ```bash
-git clone https://github.com/Feibiu2002/iPadStressTest.git
-cd iPadStressTest
-cp Config/Local.xcconfig.example Config/Local.xcconfig   # 然后填入你的 Team ID
-open iPadStressTest.xcodeproj
+git clone https://github.com/Feibiu2002/PerfCurve.git
+cd PerfCurve
+cp Config/Local.xcconfig.example Config/Local.xcconfig   # 然後填入你的 Team ID
+open PerfCurve.xcodeproj
 ```
 
-在 Xcode 中选择设备后运行即可。只在模拟器上运行时可以不建 `Local.xcconfig`。
+在 Xcode 中選擇裝置後執行即可。只在模擬器上執行時，可以不建立 `Local.xcconfig`。
 
-`Config/Local.xcconfig` 已被 git 忽略，个人签名信息不会进入仓库。不要在 Xcode 的 Signing 页面直接选择 Team，否则 Team ID 会被写进 `project.pbxproj`。
+簽署設定：
 
-使用免费 Apple 账号时需要注意：
+- `Config/Local.xcconfig` 已被 git 忽略，個人簽署資訊不會進入儲存庫。
+- 不要在 Xcode 的 Signing 頁面直接選擇 Team，否則 Team ID 會被寫進 `project.pbxproj`。
+- Bundle ID 仍是 `com.fei.ipadstresstest`。從舊版「設備壓測」升級時會直接覆蓋安裝，原有的測試紀錄都會保留。
 
-- 每台设备最多安装 3 个自签名 App。
-- 描述文件 7 天后过期，过期后需要重新运行安装。
-- 第一次安装后，要在设备的“设置 › 通用 › VPN 与设备管理”中信任开发者。
+使用免費 Apple 帳號時要注意：
 
-## 项目结构
+- 每台裝置最多安裝 3 個自行簽署的 App。
+- 描述檔 7 天後過期，過期後需要重新執行安裝。
+- 第一次安裝後，要在裝置的「設定 › 一般 › VPN 與裝置管理」中信任開發者。
 
-| 路径 | 内容 |
+## 專案結構
+
+| 路徑 | 內容 |
 | --- | --- |
-| `App/StressTestApp.swift` | 界面和测试流程状态 |
-| `App/BenchmarkRun.swift` | CPU、GPU 负载调度和逐秒采样 |
-| `App/RunFiles.swift` | 测试配置、记录格式、CSV 读写和报告统计 |
-| `App/DeviceInfo.swift` | 机型、芯片、核心数识别，以及测试环境和温度状态 |
-| `App/DeviceModels.swift` | 型号标识到名称的对照表（由脚本生成） |
-| `App/StressMatrix.c` | NEON 矩阵乘法负载 |
-| `App/StressShader.metal` | GPU 着色器 |
-| `App/Utilization.swift` | 整机 CPU 占用率和 GPU 活跃率 |
-| `Config/` | 版本号、共享构建设置和本地签名模板 |
-| `scripts/` | 版本号和机型表的维护脚本 |
+| `App/PerfCurveApp.swift` | App 進入點和測試流程狀態 |
+| `App/BenchmarkScreen.swift` | 全部介面：設定、測試中、報告和曲線圖 |
+| `App/Localization.swift` | App 內的語言選擇和字串查詢 |
+| `App/Localizable.xcstrings` | 介面字串（繁中、簡中、英文） |
+| `App/InfoPlist.xcstrings` | 主畫面上的 App 名稱 |
+| `App/BenchmarkRun.swift` | CPU、GPU 負載排程和逐秒取樣 |
+| `App/Telemetry.swift` | 裝置資料：本 App CPU 與記憶體、可用記憶體、電量、亮度、介面影格率 |
+| `App/RunFiles.swift` | 測試設定、紀錄格式、CSV 讀寫和報告統計 |
+| `App/DeviceInfo.swift` | 機型、晶片、核心數和螢幕辨識，以及測試環境和溫度狀態 |
+| `App/DeviceModels.swift` | 型號識別碼與名稱的對照表（由指令碼產生） |
+| `App/StressMatrix.c` | NEON 矩陣乘法負載 |
+| `App/StressShader.metal` | GPU 著色器 |
+| `App/Utilization.swift` | 整機 CPU 使用率和 GPU 活躍率 |
+| `Config/` | 版本號、共用建置設定和本機簽署範本 |
+| `scripts/` | 版本號和機型表的維護指令碼 |
 
-## 测试记录
+## 翻譯
 
-每次测试保存在 App 沙盒的 `Application Support/StressTestRuns/<UUID>/` 下。
+介面字串放在 `App/Localizable.xcstrings`，可以用 Xcode 的 String Catalog 編輯器修改。
 
-`run.json` 记录测试配置、设备信息（`device`）、测试环境（`environment`）、App 版本、开始和结束时间、结束原因，以及 CPU 校验和。
+- 每個字串都用固定的語意化鍵值（例如 `setup.start`），來源語言是繁體中文。
+- 新增字串時，三種語言都要填上，程式碼中用 `t("鍵值")` 取用。
+- 有多個參數的格式請標出位置，例如 `%1$@`、`%2$ld`，各語言才能調整語序。
+- 主畫面上的 App 名稱在 `App/InfoPlist.xcstrings`。
 
-`samples.csv` 每秒一行：
+## 測試紀錄
 
-| 列 | 含义 |
+每次測試儲存在 App 沙盒的 `Application Support/StressTestRuns/<UUID>/` 下。資料夾沿用舊名，升級前的紀錄因此可以繼續讀取。
+
+`run.json` 記錄以下內容：
+
+- 測試設定，包含 GPU 算繪解析度。
+- 裝置資訊（`device`）。
+- 測試環境（`environment`），包含螢幕規格（`display`）。
+- App 版本、開始和結束時間、結束原因，以及 CPU 校驗和。
+
+`samples.csv` 每秒一行，共 17 欄；沒有資料的欄位留空：
+
+| 欄 | 意義 |
 | --- | --- |
-| `elapsed_s` | 从开始到本行的秒数 |
-| `interval_s` | 本行覆盖的时长 |
-| `cpu_batches` | 本区间完成的 CPU 批次 |
-| `gpu_frames` | 本区间完成的 GPU 帧 |
-| `gpu_mean_ms` | 本区间每帧的平均 GPU 时间 |
-| `cpu_system_pct` | 整机 CPU 占用率 |
-| `gpu_test_active_pct` | 本次压测的 GPU 活跃率（延迟 1 秒计算） |
-| `gpu_active_window_end_s` | 上一列对应时间窗的结束时刻 |
-| `thermal_state` | 系统温度状态：0 正常，1 偏热，2 过热，3 严重过热（2.0 起新增） |
+| `elapsed_s` | 從開始到這一行的秒數 |
+| `interval_s` | 這一行涵蓋的時長 |
+| `cpu_batches` | 這段時間完成的 CPU 批次 |
+| `gpu_frames` | 這段時間完成的 GPU 影格 |
+| `gpu_mean_ms` | 這段時間每影格的平均 GPU 時間 |
+| `cpu_system_pct` | 整機 CPU 使用率 |
+| `gpu_test_active_pct` | 本次測試的 GPU 活躍率（延遲 1 秒計算） |
+| `gpu_active_window_end_s` | 上一欄對應時間窗的結束時刻 |
+| `thermal_state` | 溫度狀態：0 正常、1 偏熱、2 過熱、3 嚴重過熱（2.0 起新增） |
+| `app_cpu_pct` | 本 App CPU 使用率，以全部核心為 100%（3.0 起新增，以下同） |
+| `app_memory_mb` | App 記憶體，單位 MiB |
+| `available_memory_mb` | 可用記憶體，單位 MiB |
+| `battery_pct` | 電量百分比 |
+| `battery_state` | `charging`（充電中）、`full`（已充滿）、`unplugged`（未接電源）或 `unknown` |
+| `low_power_mode` | 低耗電模式：1 開啟、0 關閉 |
+| `brightness_pct` | 螢幕亮度百分比 |
+| `ui_fps` | 介面影格率 |
 
-新版 App 仍能读取 1.x 版本留下的 5 列和 8 列记录。
+新版 App 仍能讀取舊版留下的 5 欄、8 欄和 9 欄紀錄。
 
 ## 版本管理
 
-- **App 版本**遵循[语义化版本](https://semver.org/lang/zh-CN/)，写在 `Config/Version.xcconfig`：`MARKETING_VERSION` 是对外的版本号，`CURRENT_PROJECT_VERSION` 是只增不减的构建号。
-- **负载版本**（`RunConfiguration.currentWorkloadVersion`）只在每批次或每帧的工作量改变时提升。负载版本不同的结果不能直接比较。
-- **分支**：`main` 始终保持可发布状态；新功能在 `feature/*` 分支上开发，合并后在 `main` 上打 `vX.Y.Z` 标签。
-- **发布流程**：
-  1. 运行 `scripts/bump-version.sh X.Y.Z`，设置版本号并让构建号加 1。
-  2. 在 `CHANGELOG.md` 中补上这个版本的说明。
-  3. 提交并合并到 `main`，然后运行 `git tag -a vX.Y.Z -m "X.Y.Z"` 并推送标签。
-- **新机型**：安装新版 Xcode 后运行 `scripts/update-device-models.sh`，从 Xcode 自带的设备数据库重新生成型号表。还没收录的机型会显示型号标识（如 `iPhone19,7`）。
+**App 版本**
+
+- 遵循[語意化版本](https://semver.org/lang/zh-TW/)，寫在 `Config/Version.xcconfig`。
+- `MARKETING_VERSION` 是對外的版本號。
+- `CURRENT_PROJECT_VERSION` 是只增不減的建置號。
+
+**負載版本**（`RunConfiguration.currentWorkloadVersion`）
+
+- 只在每批次或每影格的工作量改變時提升。
+- 負載版本不同的結果不能直接比較。
+- 從 v4 起，GPU 工作量隨螢幕解析度而變：解析度相同的裝置可以直接比較影格數；解析度不同時，請比較每秒百萬像素。
+
+**分支**：`main` 一直保持可發布的狀態。新功能在 `feature/*` 分支上開發，合併後在 `main` 上打 `vX.Y.Z` 標籤。
+
+**發布流程**
+
+1. 執行 `scripts/bump-version.sh X.Y.Z`，設定版本號並讓建置號加 1。
+2. 在 `CHANGELOG.md` 中補上這個版本的說明。
+3. 提交並合併到 `main`，然後執行 `git tag -a vX.Y.Z -m "X.Y.Z"`，再推送標籤。
+
+**新機型**：安裝新版 Xcode 後，執行 `scripts/update-device-models.sh`，從 Xcode 內建的裝置資料庫重新產生型號表。還沒收錄的機型會顯示型號識別碼（例如 `iPhone19,7`）。
