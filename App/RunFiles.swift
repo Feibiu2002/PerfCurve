@@ -10,11 +10,10 @@ enum AppVersion {
 
 struct RunConfiguration: Codable, Sendable {
     /// Bump whenever the work done per batch or frame changes, so results from different versions are not compared.
-    static let currentWorkloadVersion = 3
+    /// v3: one CPU worker per core. v4: GPU frames at the screen's native resolution instead of 2560 × 1440.
+    static let currentWorkloadVersion = 4
     /// One worker per core keeps every core busy, from 6-core iPhones to 10-core iPads.
     static var currentCPUWorkers: Int { max(1, DeviceInfo.current.cpuCores) }
-    static let currentGPUWidth = 2_560
-    static let currentGPUHeight = 1_440
 
     let durationSeconds: Int
     let cpuEnabled: Bool
@@ -26,17 +25,21 @@ struct RunConfiguration: Codable, Sendable {
     let gpuInFlight: Int
     let workloadVersion: Int
 
-    init(durationSeconds: Int, cpuEnabled: Bool, gpuEnabled: Bool) {
+    init(durationSeconds: Int, cpuEnabled: Bool, gpuEnabled: Bool, display: DisplayInfo) {
         self.durationSeconds = durationSeconds
         self.cpuEnabled = cpuEnabled
         self.gpuEnabled = gpuEnabled
         cpuWorkers = Self.currentCPUWorkers
         cpuMatrixSide = Int(stress_matrix_side)
-        gpuWidth = Self.currentGPUWidth
-        gpuHeight = Self.currentGPUHeight
+        gpuWidth = display.width
+        gpuHeight = display.height
         gpuInFlight = 3
         workloadVersion = Self.currentWorkloadVersion
     }
+
+    /// Pixels drawn per GPU frame in each of its two passes. Throughput × this compares devices
+    /// whose screens differ.
+    var gpuPixelsPerFrame: Int { gpuWidth * gpuHeight }
 }
 
 enum StopReason: String, Codable, Sendable {

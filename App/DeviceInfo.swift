@@ -122,6 +122,36 @@ struct DeviceInfo: Codable, Sendable {
     }
 }
 
+/// The screen the app runs on. The GPU workload renders at its native resolution.
+struct DisplayInfo: Codable, Sendable {
+    /// Native resolution in pixels, long side first, so the workload is the same in any orientation.
+    let width: Int
+    let height: Int
+    let scale: Double
+    let maximumFramesPerSecond: Int
+
+    /// Used when no screen is available, such as before the first scene connects.
+    static let fallback = DisplayInfo(width: 2_560, height: 1_440, scale: 2, maximumFramesPerSecond: 60)
+
+    @MainActor
+    static var current: DisplayInfo {
+        let screen = UIApplication.shared.connectedScenes.lazy
+            .compactMap { ($0 as? UIWindowScene)?.screen }
+            .first
+        guard let screen else { return fallback }
+        let size = screen.nativeBounds.size
+        let long = Int(max(size.width, size.height).rounded())
+        let short = Int(min(size.width, size.height).rounded())
+        guard long > 0, short > 0 else { return fallback }
+        return DisplayInfo(
+            width: long, height: short, scale: Double(screen.nativeScale),
+            maximumFramesPerSecond: screen.maximumFramesPerSecond
+        )
+    }
+
+    var megapixels: Double { Double(width * height) / 1_000_000 }
+}
+
 /// Conditions at the start of a run that change how hard the device can be pushed.
 struct RunEnvironment: Codable, Sendable {
     let lowPowerMode: Bool
@@ -129,6 +159,8 @@ struct RunEnvironment: Codable, Sendable {
     /// 0–1, nil when the system does not report it.
     let batteryLevel: Double?
     let thermalState: Int
+    // Added in 3.0. Optional so that older run.json files still load.
+    let display: DisplayInfo?
 
     @MainActor
     static func capture() -> RunEnvironment {
@@ -148,7 +180,8 @@ struct RunEnvironment: Codable, Sendable {
             lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
             batteryState: state,
             batteryLevel: level >= 0 ? Double(level) : nil,
-            thermalState: ThermalLevel.current
+            thermalState: ThermalLevel.current,
+            display: .current
         )
     }
 

@@ -61,14 +61,18 @@ final class BenchmarkModel {
         phase = .ready
     }
 
-    func start(_ configuration: RunConfiguration) {
-        guard phase == .ready, configuration.durationSeconds > 0,
-              configuration.cpuEnabled || configuration.gpuEnabled,
+    func start(durationSeconds: Int, cpuEnabled: Bool, gpuEnabled: Bool) {
+        guard phase == .ready, durationSeconds > 0, cpuEnabled || gpuEnabled,
               UIApplication.shared.applicationState == .active else { return }
 
         let id = UUID()
+        let environment = RunEnvironment.capture()
+        let configuration = RunConfiguration(
+            durationSeconds: durationSeconds, cpuEnabled: cpuEnabled, gpuEnabled: gpuEnabled,
+            display: environment.display ?? .fallback
+        )
         let nextRun = BenchmarkRun(
-            configuration: configuration, environment: RunEnvironment.capture()
+            configuration: configuration, environment: environment
         ) { [weak self] event in
             Task { @MainActor [weak self] in
                 self?.receive(event, id: id)
@@ -253,9 +257,10 @@ private struct BenchmarkScreen: View {
                     .cpu, icon: "cpu",
                     detail: "\(RunConfiguration.currentCPUWorkers) 线程 · NEON 浮点运算", enabled: $cpuEnabled
                 )
+                let display = DisplayInfo.current
                 loadToggle(
                     .gpu, icon: "square.3.layers.3d",
-                    detail: "\(String(RunConfiguration.currentGPUWidth)) × \(String(RunConfiguration.currentGPUHeight)) · Metal 双遍渲染",
+                    detail: "\(String(display.width)) × \(String(display.height)) · 原生分辨率",
                     enabled: $gpuEnabled
                 )
             }
@@ -291,9 +296,7 @@ private struct BenchmarkScreen: View {
             Button {
                 guard let minutes else { return }
                 editingDuration = false
-                model.start(RunConfiguration(
-                    durationSeconds: minutes * 60, cpuEnabled: cpuEnabled, gpuEnabled: gpuEnabled
-                ))
+                model.start(durationSeconds: minutes * 60, cpuEnabled: cpuEnabled, gpuEnabled: gpuEnabled)
             } label: {
                 Label("开始测试", systemImage: "play.fill")
                     .font(.headline)
@@ -430,17 +433,27 @@ private struct BenchmarkScreen: View {
             LazyVGrid(columns: columns, spacing: 14) {
                 ForEach(RunMetric.allCases.filter { $0.isEnabled(in: report.record.configuration) }) { metric in
                     let statistics = report.throughput(for: metric)
+                    let value = statistics?.end ?? statistics?.typical
                     MetricCard(
                         metric: metric, samples: report.chartSamples,
-                        value: statistics?.end ?? statistics?.typical,
+                        value: value,
                         gpuMilliseconds: nil,
                         retention: statistics?.retention,
-                        period: statistics?.end == nil ? "全程中位数" : "末五分钟中位数"
+                        period: statistics?.end == nil ? "全程中位数" : "末五分钟中位数",
+                        detail: metric == .gpu ? gpuDetail(report.record.configuration, framesPerSecond: value) : nil
                     )
                 }
             }
         }
         .accessibilityIdentifier("run-report")
+    }
+
+    /// "2868 × 1320  ·  约 34.1 百万像素/秒". Pixel throughput compares GPUs across screen sizes.
+    private func gpuDetail(_ configuration: RunConfiguration, framesPerSecond: Double?) -> String {
+        let size = "\(String(configuration.gpuWidth)) × \(String(configuration.gpuHeight))"
+        guard let framesPerSecond else { return size }
+        let megapixels = framesPerSecond * Double(configuration.gpuPixelsPerFrame) / 1_000_000
+        return "\(size)  ·  约 \(number(megapixels)) 百万像素/秒"
     }
 
     /// "iPhone 18 Pro Max  ·  v2.0 (4)  ·  连接电源". Records from 1.x carry only the hardware identifier.
@@ -513,6 +526,7 @@ private struct MetricCard: View {
     let gpuMilliseconds: Double?
     var retention: Double?
     var period: String?
+    var detail: String?
 
     /// From the start of the first sample to the last one, so the line fills the chart's width.
     private var timeDomain: ClosedRange<Double> {
@@ -543,6 +557,11 @@ private struct MetricCard: View {
             if let period {
                 Text(period)
                     .font(.caption)
+                    .foregroundStyle(DashboardColors.muted)
+            }
+            if let detail {
+                Text(detail)
+                    .font(.caption.monospacedDigit())
                     .foregroundStyle(DashboardColors.muted)
             }
             if let retention {
