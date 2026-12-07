@@ -1,0 +1,380 @@
+import Darwin
+import Foundation
+
+struct RunConfiguration: Codable, Sendable {
+    static let currentCPUWorkers = 6
+    static let currentGPUWidth = 2_560
+    static let currentGPUHeight = 1_440
+
+    let durationSeconds: Int
+    let cpuEnabled: Bool
+    let gpuEnabled: Bool
+    let cpuWorkers: Int
+    let cpuMatrixSide: Int
+    let gpuWidth: Int
+    let gpuHeight: Int
+    let gpuInFlight: Int
+    let workloadVersion: Int
+
+    init(durationSeconds: Int, cpuEnabled: Bool, gpuEnabled: Bool) {
+        self.durationSeconds = durationSeconds
+        self.cpuEnabled = cpuEnabled
+        self.gpuEnabled = gpuEnabled
+        cpuWorkers = Self.currentCPUWorkers
+        cpuMatrixSide = Int(stress_matrix_side)
+        gpuWidth = Self.currentGPUWidth
+        gpuHeight = Self.currentGPUHeight
+        gpuInFlight = 3
+        workloadVersion = 2
+    }
+}
+
+enum StopReason: String, Codable, Sendable {
+    case completed, stopped, inactive, interrupted, failed
+
+    var title: String {
+        switch self {
+        case .completed: "已完成"
+        case .stopped: "手动停止"
+        case .inactive: "离开前台"
+        case .interrupted: "运行中断"
+        case .failed: "运行失败"
+        }
+    }
+}
+
+struct RunRecord: Codable, Sendable {
+    let id: UUID
+    let configuration: RunConfiguration
+    let deviceModel: String
+    let systemVersion: String
+    let appVersion: String
+    let startedAt: Date
+    var endedAt: Date?
+    var elapsedSeconds: Double?
+    var stopReason: StopReason?
+    var cpuChecksum: UInt32?
+    var error: String?
+
+    static var deviceModel: String {
+        #if targetEnvironment(simulator)
+        return "模拟器"
+        #else
+        var system = utsname()
+        uname(&system)
+        return withUnsafeBytes(of: &system.machine) { bytes in
+            String(decoding: bytes.prefix(while: { $0 != 0 }), as: UTF8.self)
+        }
+        #endif
+    }
+
+    static var deviceTitle: String {
+        switch deviceModel {
+        case "iPad14,1", "iPad14,2": "iPad mini 6 · A15 Bionic"
+        default: deviceModel
+        }
+    }
+}
+
+struct RunSample: Identifiable, Sendable {
+    var id: Double { elapsedSeconds }
+    let elapsedSeconds: Double
+    let intervalSeconds: Double
+    let cpuBatches: UInt64?
+    let gpuFrames: UInt64?
+    let gpuMeanMilliseconds: Double?
+    let cpuSystemPercent: Double?
+    let gpuActivePercent: Double?
+    let gpuActiveThrough: Double?
+
+    static let header = "elapsed_s,interval_s,cpu_batches,gpu_frames,gpu_mean_ms,cpu_system_pct,gpu_test_active_pct,gpu_active_window_end_s\n"
+
+    var csvLine: String {
+        let columns = [
+            Self.decimal(elapsedSeconds),
+            Self.decimal(intervalSeconds),
+            cpuBatches.map { String($0) } ?? "",
+            gpuFrames.map { String($0) } ?? "",
+            gpuMeanMilliseconds.map(Self.decimal) ?? "",
+            cpuSystemPercent.map(Self.decimal) ?? "",
+            gpuActivePercent.map(Self.decimal) ?? "",
+            gpuActiveThrough.map(Self.decimal) ?? ""
+        ]
+        return columns.joined(separator: ",") + "\n"
+    }
+
+    init(
+        elapsedSeconds: Double, intervalSeconds: Double, cpuBatches: UInt64?,
+        gpuFrames: UInt64?, gpuMeanMilliseconds: Double?, cpuSystemPercent: Double? = nil,
+        gpuActivePercent: Double? = nil, gpuActiveThrough: Double? = nil
+    ) {
+        self.elapsedSeconds = elapsedSeconds
+        self.intervalSeconds = intervalSeconds
+        self.cpuBatches = cpuBatches
+        self.gpuFrames = gpuFrames
+        self.gpuMeanMilliseconds = gpuMeanMilliseconds
+        self.cpuSystemPercent = cpuSystemPercent
+        self.gpuActivePercent = gpuActivePercent
+        self.gpuActiveThrough = gpuActiveThrough
+    }
+
+    init?(csvLine: Substring) {
+        let fields = csvLine.split(separator: ",", omittingEmptySubsequences: false)
+        guard fields.count == 5 || fields.count == 8,
+              let elapsed = Double(fields[0]), elapsed.isFinite,
+              let interval = Double(fields[1]), interval.isFinite, interval > 0 else { return nil }
+        let hasUsage = fields.count == 8
+        self.init(
+            elapsedSeconds: elapsed,
+            intervalSeconds: interval,
+            cpuBatches: UInt64(fields[2]),
+            gpuFrames: UInt64(fields[3]),
+            gpuMeanMilliseconds: Double(fields[4]),
+            cpuSystemPercent: hasUsage ? Self.parsePercent(fields[5]) : nil,
+            gpuActivePercent: hasUsage ? Self.parsePercent(fields[6]) : nil,
+            gpuActiveThrough: hasUsage ? Double(fields[7]) : nil
+        )
+    }
+
+    private static func parsePercent(_ field: Substring) -> Double? {
+        guard let value = Double(field), (0...100).contains(value) else { return nil }
+        return value
+    }
+
+    private static func decimal(_ value: Double) -> String {
+        String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), value)
+    }
+}
+
+enum RunMetric: String, Identifiable, CaseIterable, Sendable {
+    case cpu, gpu
+
+    var id: String { rawValue }
+    var title: String { rawValue.uppercased() }
+    var unit: String { self == .cpu ? "批次/秒" : "离屏帧/秒" }
+
+    func isEnabled(in configuration: RunConfiguration) -> Bool {
+        self == .cpu ? configuration.cpuEnabled : configuration.gpuEnabled
+    }
+
+    func throughput(_ sample: RunSample) -> Double? {
+        let count = self == .cpu ? sample.cpuBatches : sample.gpuFrames
+        return count.map { Double($0) / sample.intervalSeconds }
+    }
+}
+
+struct RunReport: Identifiable, Sendable {
+    struct Throughput: Sendable {
+        let typical: Double?
+        let initial: Double?
+        let end: Double?
+
+        var retention: Double? {
+            guard let initial, let end, initial > 0 else { return nil }
+            return 100 * end / initial
+        }
+    }
+
+    var id: UUID { record.id }
+    let record: RunRecord
+    let chartSamples: [RunSample]
+    let cpu: Throughput?
+    let gpu: Throughput?
+    let medianCPUUsage: Double?
+    let medianGPUActivity: Double?
+    let files: [URL]
+
+    init(record: RunRecord, samples: [RunSample], files: [URL]) {
+        self.record = record
+        self.files = files
+        // Keep the full samples in CSV and limit the number of points that Charts lays out.
+        let step = max(1, (samples.count + 599) / 600)
+        var points = stride(from: 0, to: samples.count, by: step).map { samples[$0] }
+        if let last = samples.last, last.id != points.last?.id { points.append(last) }
+        chartSamples = points
+        cpu = Self.statistics(.cpu, record: record, samples: samples)
+        gpu = Self.statistics(.gpu, record: record, samples: samples)
+        medianCPUUsage = Self.median(samples.compactMap(\.cpuSystemPercent))
+        medianGPUActivity = Self.median(samples.compactMap(\.gpuActivePercent))
+    }
+
+    func throughput(for metric: RunMetric) -> Throughput? {
+        metric == .cpu ? cpu : gpu
+    }
+
+    private static func statistics(
+        _ metric: RunMetric, record: RunRecord, samples: [RunSample]
+    ) -> Throughput? {
+        guard metric.isEnabled(in: record.configuration) else { return nil }
+        let typical = median(samples.compactMap { metric.throughput($0) })
+        guard let duration = samples.last?.elapsedSeconds, duration >= 360 else {
+            return Throughput(typical: typical, initial: nil, end: nil)
+        }
+
+        var initial: [Double] = []
+        var end: [Double] = []
+        for sample in samples {
+            guard let throughput = metric.throughput(sample) else { continue }
+            let midpoint = sample.elapsedSeconds - sample.intervalSeconds / 2
+            if midpoint < 60 {
+                initial.append(throughput)
+            } else if midpoint >= duration - 300 {
+                end.append(throughput)
+            }
+        }
+        return Throughput(typical: typical, initial: median(initial), end: median(end))
+    }
+
+    private static func median(_ readings: [Double]) -> Double? {
+        guard !readings.isEmpty else { return nil }
+        let sorted = readings.sorted()
+        let mid = sorted.count / 2
+        return sorted.count.isMultiple(of: 2) ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid]
+    }
+}
+
+// One run owns one file handle. All mutations happen on the run's serial queue.
+final class RunFiles {
+    private let folder: URL
+    private let handle: FileHandle
+    private var pending = Data()
+    private var pendingRows = 0
+
+    private var recordURL: URL { folder.appending(path: "run.json") }
+    private var sampleURL: URL { folder.appending(path: "samples.csv") }
+    private(set) var record: RunRecord
+
+    init(configuration: RunConfiguration) throws {
+        record = RunRecord(
+            id: UUID(), configuration: configuration, deviceModel: RunRecord.deviceModel,
+            systemVersion: ProcessInfo.processInfo.operatingSystemVersionString,
+            appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0",
+            startedAt: .now
+        )
+        let root = try Self.root()
+        folder = root.appending(path: record.id.uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        let csv = folder.appending(path: "samples.csv")
+        try Data(RunSample.header.utf8).write(to: csv, options: .atomic)
+        handle = try FileHandle(forWritingTo: csv)
+        try handle.seekToEnd()
+        try Self.write(record, to: recordURL)
+    }
+
+    func append(_ sample: RunSample) throws {
+        pending.append(contentsOf: sample.csvLine.utf8)
+        pendingRows += 1
+        if pendingRows >= 5 { try flush() }
+    }
+
+    func finish(reason: StopReason, elapsed: Double, checksum: UInt32?, error: String?) throws -> RunReport {
+        var finalReason = reason
+        var finalError = error
+        do {
+            try flush()
+            try handle.synchronize()
+        } catch {
+            finalReason = .failed
+            finalError = error.localizedDescription
+        }
+        try? handle.close()
+
+        record.stopReason = finalReason
+        record.elapsedSeconds = elapsed
+        record.cpuChecksum = checksum
+        record.endedAt = .now
+        record.error = finalError
+        try Self.write(record, to: recordURL)
+        return try Self.report(record: record, recordURL: recordURL, sampleURL: sampleURL)
+    }
+
+    static func latest() throws -> RunReport? {
+        let folders = try FileManager.default.contentsOfDirectory(
+            at: root(), includingPropertiesForKeys: nil, options: .skipsHiddenFiles
+        )
+        let records = folders.compactMap { folder -> (RunRecord, URL)? in
+            let url = folder.appending(path: "run.json")
+            guard let data = try? Data(contentsOf: url),
+                  let record = try? decoder().decode(RunRecord.self, from: data) else { return nil }
+            return (record, folder)
+        }
+        guard let (saved, folder) = records.max(by: { $0.0.startedAt < $1.0.startedAt }) else { return nil }
+        var record = saved
+        let recordURL = folder.appending(path: "run.json")
+        let sampleURL = folder.appending(path: "samples.csv")
+        if record.stopReason == nil { try discardPartialRow(at: sampleURL) }
+        let samples = try readSamples(at: sampleURL)
+
+        if record.stopReason == nil {
+            let elapsed = samples.last?.elapsedSeconds ?? 0
+            record.stopReason = .interrupted
+            record.elapsedSeconds = elapsed
+            record.endedAt = record.startedAt.addingTimeInterval(elapsed)
+            try write(record, to: recordURL)
+        }
+        return RunReport(record: record, samples: samples, files: [sampleURL, recordURL])
+    }
+
+    private func flush() throws {
+        guard !pending.isEmpty else { return }
+        let start = try handle.offset()
+        do {
+            try handle.write(contentsOf: pending)
+        } catch {
+            try? handle.truncate(atOffset: start)
+            try? handle.seek(toOffset: start)
+            throw error
+        }
+        pending.removeAll(keepingCapacity: true)
+        pendingRows = 0
+    }
+
+    private static func root() throws -> URL {
+        let support = try FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
+        )
+        let root = support.appending(path: "StressTestRuns", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return root
+    }
+
+    private static func decoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }
+
+    private static func write(_ record: RunRecord, to url: URL) throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(record).write(to: url, options: .atomic)
+    }
+
+    private static func report(record: RunRecord, recordURL: URL, sampleURL: URL) throws -> RunReport {
+        let samples = try readSamples(at: sampleURL)
+        return RunReport(record: record, samples: samples, files: [sampleURL, recordURL])
+    }
+
+    private static func discardPartialRow(at url: URL) throws {
+        let data = try Data(contentsOf: url)
+        guard data.last != 0x0A else { return }
+        let intact = data.lastIndex(of: 0x0A).map { data.prefix(through: $0) } ?? Data(RunSample.header.utf8)
+        try intact.write(to: url, options: .atomic)
+    }
+
+    private static func readSamples(at url: URL) throws -> [RunSample] {
+        let contents = try String(contentsOf: url, encoding: .utf8)
+        let lines = contents.split(separator: "\n")
+        let completeLines = contents.hasSuffix("\n") ? lines[...] : lines.dropLast()
+        var samples: [RunSample] = []
+        for line in completeLines.dropFirst() {
+            if let sample = RunSample(csvLine: line),
+               sample.elapsedSeconds > (samples.last?.elapsedSeconds ?? 0) {
+                samples.append(sample)
+            }
+        }
+        return samples
+    }
+}
