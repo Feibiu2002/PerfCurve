@@ -84,6 +84,7 @@ open PerfCurve.xcodeproj
 | `App/Localization.swift` | App 內的語言選擇和字串查詢 |
 | `App/Localizable.xcstrings` | 介面字串（繁中、簡中、英文） |
 | `App/InfoPlist.xcstrings` | 主畫面上的 App 名稱 |
+| `App/Info.plist` | 建置設定無法產生的 Info.plist 鍵：讓 iPhone 的 ProMotion 螢幕以 120 Hz 更新 |
 | `App/BenchmarkRun.swift` | CPU、GPU 負載排程和逐秒取樣 |
 | `App/Telemetry.swift` | 裝置資料：本 App CPU 與記憶體、可用記憶體、電量、亮度、介面影格率 |
 | `App/RunFiles.swift` | 測試設定、紀錄格式、CSV 讀寫和報告統計 |
