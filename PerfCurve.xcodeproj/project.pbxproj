@@ -47,8 +47,8 @@
 			buildPhases = (A1500000000000000000000B, A1500000000000000000000C, A1500000000000000000000D);
 			buildRules = ();
 			dependencies = ();
-			name = iPadStressTest;
-			productName = iPadStressTest;
+			name = PerfCurve;
+			productName = PerfCurve;
 			productReference = A15000000000000000000009;
 			productType = "com.apple.product-type.application";
 		};
@@ -106,7 +106,7 @@
 			isa = PBXFileReference;
 			explicitFileType = wrapper.application;
 			includeInIndex = 0;
-			path = iPadStressTest.app;
+			path = PerfCurve.app;
 			sourceTree = BUILT_PRODUCTS_DIR;
 		};
 		A1500000000000000000000A = {
@@ -149,7 +149,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "设备压测";
+				INFOPLIST_KEY_CFBundleDisplayName = "性能曲線";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -173,7 +173,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "设备压测";
+				INFOPLIST_KEY_CFBundleDisplayName = "性能曲線";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -189,7 +189,7 @@
 			};
 			name = Release;
 		};
-		A15000000000000000000010 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StressTestApp.swift; sourceTree = "<group>"; };
+		A15000000000000000000010 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerfCurveApp.swift; sourceTree = "<group>"; };
 		A15000000000000000000011 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BenchmarkRun.swift; sourceTree = "<group>"; };
 		A15000000000000000000012 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunFiles.swift; sourceTree = "<group>"; };
 		A15000000000000000000013 = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = StressMatrix.c; sourceTree = "<group>"; };

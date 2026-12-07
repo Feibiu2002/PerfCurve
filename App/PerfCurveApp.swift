@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 
 @main
-struct StressTestApp: App {
+struct PerfCurveApp: App {
     @State private var model = BenchmarkModel()
 
     var body: some Scene {
@@ -225,7 +225,7 @@ private struct BenchmarkScreen: View {
     private var header: some View {
         let device = DeviceInfo.current
         return VStack(alignment: .leading, spacing: 7) {
-            Text("\(device.familyName) 压测")
+            Text("性能曲线")
                 .font(.system(.largeTitle, weight: .bold))
                 .foregroundStyle(.white)
                 .accessibilityAddTraits(.isHeader)

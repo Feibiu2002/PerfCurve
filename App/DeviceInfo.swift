@@ -24,15 +24,6 @@ struct DeviceInfo: Codable, Sendable {
 
     static let current = detect()
 
-    var familyName: String {
-        switch family {
-        case .iPhone: "iPhone"
-        case .iPad: "iPad"
-        case .mac: "Mac"
-        case .unknown: "设备"
-        }
-    }
-
     var systemName: String {
         switch family {
         case .iPhone: "iOS"

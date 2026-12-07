@@ -173,11 +173,11 @@ final class BenchmarkRun: @unchecked Sendable {
     let configuration: RunConfiguration
     private let environment: RunEnvironment
     private let event: @Sendable (Event) -> Void
-    private let controlQueue = DispatchQueue(label: "com.fei.ipadstresstest.session", qos: .userInitiated)
+    private let controlQueue = DispatchQueue(label: "PerfCurve.session", qos: .userInitiated)
     private let cpuQueue = DispatchQueue(
-        label: "com.fei.ipadstresstest.cpu", qos: .userInitiated, attributes: .concurrent
+        label: "PerfCurve.cpu", qos: .userInitiated, attributes: .concurrent
     )
-    private let gpuQueue = DispatchQueue(label: "com.fei.ipadstresstest.gpu", qos: .userInitiated)
+    private let gpuQueue = DispatchQueue(label: "PerfCurve.gpu", qos: .userInitiated)
     private let workers = DispatchGroup()
     private let stopping = Atomic(false)
     private let stopRequest = Mutex<StopRequest?>(nil)
