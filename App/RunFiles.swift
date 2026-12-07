@@ -1,8 +1,18 @@
 import Darwin
 import Foundation
 
+enum AppVersion {
+    static let marketing = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+    static let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+    /// "2.0 (4)"
+    static var display: String { "\(marketing) (\(build))" }
+}
+
 struct RunConfiguration: Codable, Sendable {
-    static let currentCPUWorkers = 6
+    /// Bump whenever the work done per batch or frame changes, so results from different versions are not compared.
+    static let currentWorkloadVersion = 3
+    /// One worker per core keeps every core busy, from 6-core iPhones to 10-core iPads.
+    static var currentCPUWorkers: Int { max(1, DeviceInfo.current.cpuCores) }
     static let currentGPUWidth = 2_560
     static let currentGPUHeight = 1_440
 
@@ -25,7 +35,7 @@ struct RunConfiguration: Codable, Sendable {
         gpuWidth = Self.currentGPUWidth
         gpuHeight = Self.currentGPUHeight
         gpuInFlight = 3
-        workloadVersion = 2
+        workloadVersion = Self.currentWorkloadVersion
     }
 }
 
@@ -46,34 +56,20 @@ enum StopReason: String, Codable, Sendable {
 struct RunRecord: Codable, Sendable {
     let id: UUID
     let configuration: RunConfiguration
+    /// Hardware identifier. Kept beside `device` so records from version 1.x still decode.
     let deviceModel: String
     let systemVersion: String
     let appVersion: String
+    // Added in 2.0. Optional so that older run.json files still load.
+    let appBuild: String?
+    let device: DeviceInfo?
+    let environment: RunEnvironment?
     let startedAt: Date
     var endedAt: Date?
     var elapsedSeconds: Double?
     var stopReason: StopReason?
     var cpuChecksum: UInt32?
     var error: String?
-
-    static var deviceModel: String {
-        #if targetEnvironment(simulator)
-        return "模拟器"
-        #else
-        var system = utsname()
-        uname(&system)
-        return withUnsafeBytes(of: &system.machine) { bytes in
-            String(decoding: bytes.prefix(while: { $0 != 0 }), as: UTF8.self)
-        }
-        #endif
-    }
-
-    static var deviceTitle: String {
-        switch deviceModel {
-        case "iPad14,1", "iPad14,2": "iPad mini 6 · A15 Bionic"
-        default: deviceModel
-        }
-    }
 }
 
 struct RunSample: Identifiable, Sendable {
@@ -86,8 +82,10 @@ struct RunSample: Identifiable, Sendable {
     let cpuSystemPercent: Double?
     let gpuActivePercent: Double?
     let gpuActiveThrough: Double?
+    /// ThermalLevel at the end of the interval: 0 normal … 3 critical.
+    let thermalState: Int?
 
-    static let header = "elapsed_s,interval_s,cpu_batches,gpu_frames,gpu_mean_ms,cpu_system_pct,gpu_test_active_pct,gpu_active_window_end_s\n"
+    static let header = "elapsed_s,interval_s,cpu_batches,gpu_frames,gpu_mean_ms,cpu_system_pct,gpu_test_active_pct,gpu_active_window_end_s,thermal_state\n"
 
     var csvLine: String {
         let columns = [
@@ -98,7 +96,8 @@ struct RunSample: Identifiable, Sendable {
             gpuMeanMilliseconds.map(Self.decimal) ?? "",
             cpuSystemPercent.map(Self.decimal) ?? "",
             gpuActivePercent.map(Self.decimal) ?? "",
-            gpuActiveThrough.map(Self.decimal) ?? ""
+            gpuActiveThrough.map(Self.decimal) ?? "",
+            thermalState.map { String($0) } ?? ""
         ]
         return columns.joined(separator: ",") + "\n"
     }
@@ -106,7 +105,7 @@ struct RunSample: Identifiable, Sendable {
     init(
         elapsedSeconds: Double, intervalSeconds: Double, cpuBatches: UInt64?,
         gpuFrames: UInt64?, gpuMeanMilliseconds: Double?, cpuSystemPercent: Double? = nil,
-        gpuActivePercent: Double? = nil, gpuActiveThrough: Double? = nil
+        gpuActivePercent: Double? = nil, gpuActiveThrough: Double? = nil, thermalState: Int? = nil
     ) {
         self.elapsedSeconds = elapsedSeconds
         self.intervalSeconds = intervalSeconds
@@ -116,14 +115,17 @@ struct RunSample: Identifiable, Sendable {
         self.cpuSystemPercent = cpuSystemPercent
         self.gpuActivePercent = gpuActivePercent
         self.gpuActiveThrough = gpuActiveThrough
+        self.thermalState = thermalState
     }
 
+    /// Reads rows written by every version: 5 columns (1.0), 8 (1.1–1.2) and 9 (2.0).
     init?(csvLine: Substring) {
         let fields = csvLine.split(separator: ",", omittingEmptySubsequences: false)
-        guard fields.count == 5 || fields.count == 8,
+        guard [5, 8, 9].contains(fields.count),
               let elapsed = Double(fields[0]), elapsed.isFinite,
               let interval = Double(fields[1]), interval.isFinite, interval > 0 else { return nil }
-        let hasUsage = fields.count == 8
+        let hasUsage = fields.count >= 8
+        let hasThermal = fields.count >= 9
         self.init(
             elapsedSeconds: elapsed,
             intervalSeconds: interval,
@@ -132,7 +134,8 @@ struct RunSample: Identifiable, Sendable {
             gpuMeanMilliseconds: Double(fields[4]),
             cpuSystemPercent: hasUsage ? Self.parsePercent(fields[5]) : nil,
             gpuActivePercent: hasUsage ? Self.parsePercent(fields[6]) : nil,
-            gpuActiveThrough: hasUsage ? Double(fields[7]) : nil
+            gpuActiveThrough: hasUsage ? Double(fields[7]) : nil,
+            thermalState: hasThermal ? Int(fields[8]).flatMap { (0...3).contains($0) ? $0 : nil } : nil
         )
     }
 
@@ -157,7 +160,12 @@ enum RunMetric: String, Identifiable, CaseIterable, Sendable {
         self == .cpu ? configuration.cpuEnabled : configuration.gpuEnabled
     }
 
+    /// The last sample of a run can cover only a few milliseconds, where whole batches and frames
+    /// make the rate meaningless (usually 0). Such samples stay in the CSV but have no rate.
+    static let minimumRateInterval = 0.5
+
     func throughput(_ sample: RunSample) -> Double? {
+        guard sample.intervalSeconds >= Self.minimumRateInterval else { return nil }
         let count = self == .cpu ? sample.cpuBatches : sample.gpuFrames
         return count.map { Double($0) / sample.intervalSeconds }
     }
@@ -182,6 +190,7 @@ struct RunReport: Identifiable, Sendable {
     let gpu: Throughput?
     let medianCPUUsage: Double?
     let medianGPUActivity: Double?
+    let peakThermalState: Int?
     let files: [URL]
 
     init(record: RunRecord, samples: [RunSample], files: [URL]) {
@@ -196,6 +205,7 @@ struct RunReport: Identifiable, Sendable {
         gpu = Self.statistics(.gpu, record: record, samples: samples)
         medianCPUUsage = Self.median(samples.compactMap(\.cpuSystemPercent))
         medianGPUActivity = Self.median(samples.compactMap(\.gpuActivePercent))
+        peakThermalState = samples.compactMap(\.thermalState).max()
     }
 
     func throughput(for metric: RunMetric) -> Throughput? {
@@ -244,11 +254,13 @@ final class RunFiles {
     private var sampleURL: URL { folder.appending(path: "samples.csv") }
     private(set) var record: RunRecord
 
-    init(configuration: RunConfiguration) throws {
+    init(configuration: RunConfiguration, environment: RunEnvironment) throws {
+        let device = DeviceInfo.current
         record = RunRecord(
-            id: UUID(), configuration: configuration, deviceModel: RunRecord.deviceModel,
+            id: UUID(), configuration: configuration, deviceModel: device.modelIdentifier,
             systemVersion: ProcessInfo.processInfo.operatingSystemVersionString,
-            appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0",
+            appVersion: AppVersion.marketing, appBuild: AppVersion.build,
+            device: device, environment: environment,
             startedAt: .now
         )
         let root = try Self.root()

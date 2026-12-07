@@ -67,7 +67,9 @@ final class BenchmarkModel {
               UIApplication.shared.applicationState == .active else { return }
 
         let id = UUID()
-        let nextRun = BenchmarkRun(configuration: configuration) { [weak self] event in
+        let nextRun = BenchmarkRun(
+            configuration: configuration, environment: RunEnvironment.capture()
+        ) { [weak self] event in
             Task { @MainActor [weak self] in
                 self?.receive(event, id: id)
             }
@@ -148,6 +150,7 @@ private enum DashboardColors {
 private struct BenchmarkScreen: View {
     let model: BenchmarkModel
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var cpuEnabled = true
     @State private var gpuEnabled = true
     @State private var duration = TestDuration.twenty
@@ -155,6 +158,9 @@ private struct BenchmarkScreen: View {
     @FocusState private var editingDuration: Bool
 
     private let columns = [GridItem(.adaptive(minimum: 310), spacing: 14, alignment: .top)]
+
+    /// iPhones in portrait (and narrow iPad windows) get tighter margins so cards keep their width.
+    private var sideMargin: CGFloat { horizontalSizeClass == .compact ? 16 : 26 }
 
     private var minutes: Int? {
         switch duration {
@@ -176,9 +182,14 @@ private struct BenchmarkScreen: View {
                     controls
                     if let report = model.report { reportView(report) }
                 }
+                Text("版本 \(AppVersion.display)  ·  负载 v\(RunConfiguration.currentWorkloadVersion)")
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(DashboardColors.muted)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("app-version")
             }
             .frame(maxWidth: 908)
-            .padding(.horizontal, 26)
+            .padding(.horizontal, sideMargin)
             .padding(.vertical, 24)
             .frame(maxWidth: .infinity)
         }
@@ -212,14 +223,22 @@ private struct BenchmarkScreen: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text("iPad 压测")
+        let device = DeviceInfo.current
+        return VStack(alignment: .leading, spacing: 7) {
+            Text("\(device.familyName) 压测")
                 .font(.system(.largeTitle, weight: .bold))
                 .foregroundStyle(.white)
                 .accessibilityAddTraits(.isHeader)
-            Text("\(RunRecord.deviceTitle)  ·  iPadOS \(UIDevice.current.systemVersion)")
+            Text(device.summary)
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(DashboardColors.muted)
+                .accessibilityIdentifier("device-summary")
+            if let hardware = device.hardwareSummary {
+                Text(hardware)
+                    .font(.footnote)
+                    .foregroundStyle(DashboardColors.muted)
+                    .accessibilityIdentifier("device-hardware")
+            }
         }
         .padding(.top, 8)
     }
@@ -252,11 +271,19 @@ private struct BenchmarkScreen: View {
                 .accessibilityIdentifier("test-duration")
 
                 if duration == .custom {
-                    TextField("分钟（1–1440）", text: $customMinutes)
-                        .keyboardType(.numberPad)
-                        .textFieldStyle(.roundedBorder)
-                        .focused($editingDuration)
-                        .accessibilityIdentifier("custom-minutes")
+                    HStack(spacing: 10) {
+                        TextField("分钟（1–1440）", text: $customMinutes)
+                            .keyboardType(.numberPad)
+                            .textFieldStyle(.roundedBorder)
+                            .focused($editingDuration)
+                            .accessibilityIdentifier("custom-minutes")
+                        // The iPhone number pad has no return key, so offer a way to put it away.
+                        if editingDuration {
+                            Button("完成") { editingDuration = false }
+                                .buttonStyle(.bordered)
+                                .accessibilityIdentifier("dismiss-keyboard")
+                        }
+                    }
                 }
             }
             .dashboardPanel()
@@ -330,6 +357,7 @@ private struct BenchmarkScreen: View {
                         )
                         .accessibilityHint("根据本次压测的 Metal 命令执行时间估算")
                     }
+                    ThermalReading(title: "设备温度状态", level: latest?.thermalState)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -366,11 +394,17 @@ private struct BenchmarkScreen: View {
                     Text("最近一次测试")
                         .font(.headline)
                         .accessibilityAddTraits(.isHeader)
-                    let reason = report.record.stopReason?.title ?? "已保存"
-                    let duration = timeLabel(report.record.elapsedSeconds ?? 0)
-                    Text("\(reason)  ·  \(duration)  ·  负载 v\(report.record.configuration.workloadVersion)")
+                    let record = report.record
+                    let reason = record.stopReason?.title ?? "已保存"
+                    let duration = timeLabel(record.elapsedSeconds ?? 0)
+                    Text("\(reason)  ·  \(duration)  ·  负载 v\(record.configuration.workloadVersion)")
                         .font(.subheadline.monospacedDigit())
                         .foregroundStyle(DashboardColors.muted)
+                    Text(recordContext(record))
+                        .font(.footnote)
+                        .foregroundStyle(DashboardColors.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("run-context")
                 }
                 Spacer()
                 ShareLink(items: report.files) {
@@ -379,13 +413,16 @@ private struct BenchmarkScreen: View {
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("export-report")
             }
-            if report.medianCPUUsage != nil || report.medianGPUActivity != nil {
+            if report.medianCPUUsage != nil || report.medianGPUActivity != nil || report.peakThermalState != nil {
                 LazyVGrid(columns: columns, spacing: 12) {
                     if let cpu = report.medianCPUUsage {
                         UtilizationReading(title: "整机 CPU 占用率中位数", percent: cpu, color: DashboardColors.cpu)
                     }
                     if let gpu = report.medianGPUActivity {
                         UtilizationReading(title: "本次 GPU 活跃率中位数", percent: gpu, color: DashboardColors.gpu)
+                    }
+                    if let thermal = report.peakThermalState {
+                        ThermalReading(title: "最高温度状态", level: thermal)
                     }
                 }
                 .dashboardPanel()
@@ -404,6 +441,42 @@ private struct BenchmarkScreen: View {
             }
         }
         .accessibilityIdentifier("run-report")
+    }
+
+    /// "iPhone 18 Pro Max  ·  v2.0 (4)  ·  连接电源". Records from 1.x carry only the hardware identifier.
+    private func recordContext(_ record: RunRecord) -> String {
+        let device = record.device.map { $0.isSimulator ? "\($0.modelName)（模拟器）" : $0.modelName }
+            ?? DeviceModels.names[record.deviceModel] ?? record.deviceModel
+        let version = record.appBuild.map { "v\(record.appVersion) (\($0))" } ?? "v\(record.appVersion)"
+        return ([device, version] + (record.environment?.notes ?? [])).joined(separator: "  ·  ")
+    }
+}
+
+private struct ThermalReading: View {
+    let title: String
+    let level: Int?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(DashboardColors.muted)
+            Spacer(minLength: 4)
+            Text(level.map(ThermalLevel.title) ?? "—")
+                .font(.headline)
+                .foregroundStyle(color)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var color: Color {
+        switch level {
+        case nil: DashboardColors.muted
+        case 0?: DashboardColors.cpu
+        case 1?: .yellow
+        case 2?: .orange
+        default: .red
+        }
     }
 }
 
@@ -440,6 +513,13 @@ private struct MetricCard: View {
     let gpuMilliseconds: Double?
     var retention: Double?
     var period: String?
+
+    /// From the start of the first sample to the last one, so the line fills the chart's width.
+    private var timeDomain: ClosedRange<Double> {
+        let start = samples.first.map { max(0, $0.elapsedSeconds - $0.intervalSeconds) } ?? 0
+        let end = samples.last?.elapsedSeconds ?? 0
+        return start...max(end, start + 1)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -489,6 +569,7 @@ private struct MetricCard: View {
                         }
                     }
                 }
+                .chartXScale(domain: timeDomain)
                 .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) }
                 .frame(height: 115)
                 .accessibilityLabel("\(metric.title) 吞吐曲线")

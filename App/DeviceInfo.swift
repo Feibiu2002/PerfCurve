@@ -1,0 +1,194 @@
+import Darwin
+import Foundation
+import Metal
+import UIKit
+
+/// The hardware the app runs on, detected once per launch and saved with every run.
+struct DeviceInfo: Codable, Sendable {
+    enum Family: String, Codable, Sendable {
+        case iPhone, iPad, mac, unknown
+    }
+
+    /// Hardware identifier such as "iPhone19,7". In the simulator, the simulated model's identifier.
+    let modelIdentifier: String
+    let modelName: String
+    let family: Family
+    let isSimulator: Bool
+    /// Chip name reported by Metal, such as "A15" or "M4". Not recorded in the simulator.
+    let chipName: String?
+    let cpuCores: Int
+    let performanceCores: Int?
+    let efficiencyCores: Int?
+    let memoryBytes: UInt64
+    let systemVersion: String
+
+    static let current = detect()
+
+    var familyName: String {
+        switch family {
+        case .iPhone: "iPhone"
+        case .iPad: "iPad"
+        case .mac: "Mac"
+        case .unknown: "设备"
+        }
+    }
+
+    var systemName: String {
+        switch family {
+        case .iPhone: "iOS"
+        case .iPad: "iPadOS"
+        case .mac: "macOS"
+        case .unknown: "iOS"
+        }
+    }
+
+    /// "iPhone 18 Pro Max · A20 Pro · iOS 27.2.1"
+    var summary: String {
+        let model = isSimulator ? "\(modelName)（模拟器）" : modelName
+        return [model, chipName, "\(systemName) \(systemVersion)"]
+            .compactMap { $0 }
+            .joined(separator: "  ·  ")
+    }
+
+    /// "6 核 CPU（2 性能 + 4 能效）  ·  12 GB 内存". Nil in the simulator, which reports the Mac's hardware.
+    var hardwareSummary: String? {
+        guard !isSimulator else { return nil }
+        var cpu = "\(cpuCores) 核 CPU"
+        if let performanceCores, let efficiencyCores {
+            cpu += "（\(performanceCores) 性能 + \(efficiencyCores) 能效）"
+        }
+        let gigabytes = Int((Double(memoryBytes) / 1_073_741_824).rounded(.up))
+        return "\(cpu)  ·  \(gigabytes) GB 内存"
+    }
+
+    private static func detect() -> DeviceInfo {
+        let process = ProcessInfo.processInfo
+        #if targetEnvironment(simulator)
+        let isSimulator = true
+        let identifier = process.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? machineIdentifier()
+        let chipName: String? = nil  // Metal would report the Mac's GPU.
+        #else
+        let isSimulator = false
+        let identifier = process.isiOSAppOnMac ? (sysctlString("hw.model") ?? "Mac") : machineIdentifier()
+        let chipName = metalChipName()
+        #endif
+
+        let family: Family =
+            if process.isiOSAppOnMac { .mac }
+            else if identifier.hasPrefix("iPhone") { .iPhone }
+            else if identifier.hasPrefix("iPad") { .iPad }
+            else { .unknown }
+
+        let twoCoreTypes = sysctlInt("hw.nperflevels") == 2
+        let version = process.operatingSystemVersion
+        let systemVersion = version.patchVersion > 0
+            ? "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
+            : "\(version.majorVersion).\(version.minorVersion)"
+
+        return DeviceInfo(
+            modelIdentifier: identifier,
+            modelName: DeviceModels.names[identifier] ?? (family == .mac ? "Mac" : identifier),
+            family: family,
+            isSimulator: isSimulator,
+            chipName: chipName,
+            cpuCores: process.activeProcessorCount,
+            performanceCores: twoCoreTypes ? sysctlInt("hw.perflevel0.physicalcpu") : nil,
+            efficiencyCores: twoCoreTypes ? sysctlInt("hw.perflevel1.physicalcpu") : nil,
+            memoryBytes: process.physicalMemory,
+            systemVersion: systemVersion
+        )
+    }
+
+    /// Metal names the GPU after its chip, for example "Apple A15 GPU".
+    private static func metalChipName() -> String? {
+        guard var name = MTLCreateSystemDefaultDevice()?.name else { return nil }
+        if name.hasPrefix("Apple ") { name.removeFirst("Apple ".count) }
+        if name.hasSuffix(" GPU") { name.removeLast(" GPU".count) }
+        return name.isEmpty ? nil : name
+    }
+
+    private static func machineIdentifier() -> String {
+        var system = utsname()
+        uname(&system)
+        return withUnsafeBytes(of: &system.machine) { bytes in
+            String(decoding: bytes.prefix(while: { $0 != 0 }), as: UTF8.self)
+        }
+    }
+
+    private static func sysctlInt(_ name: String) -> Int? {
+        var value: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        guard sysctlbyname(name, &value, &size, nil, 0) == 0, size == MemoryLayout<Int32>.size else { return nil }
+        return Int(value)
+    }
+
+    private static func sysctlString(_ name: String) -> String? {
+        var size = 0
+        guard sysctlbyname(name, nil, &size, nil, 0) == 0, size > 0 else { return nil }
+        var buffer = [UInt8](repeating: 0, count: size)
+        guard sysctlbyname(name, &buffer, &size, nil, 0) == 0 else { return nil }
+        return String(decoding: buffer.prefix(while: { $0 != 0 }), as: UTF8.self)
+    }
+}
+
+/// Conditions at the start of a run that change how hard the device can be pushed.
+struct RunEnvironment: Codable, Sendable {
+    let lowPowerMode: Bool
+    let batteryState: String
+    /// 0–1, nil when the system does not report it.
+    let batteryLevel: Double?
+    let thermalState: Int
+
+    @MainActor
+    static func capture() -> RunEnvironment {
+        let device = UIDevice.current
+        let wasMonitoring = device.isBatteryMonitoringEnabled
+        device.isBatteryMonitoringEnabled = true
+        defer { device.isBatteryMonitoringEnabled = wasMonitoring }
+
+        let state = switch device.batteryState {
+        case .charging: "charging"
+        case .full: "full"
+        case .unplugged: "unplugged"
+        default: "unknown"
+        }
+        let level = device.batteryLevel
+        return RunEnvironment(
+            lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
+            batteryState: state,
+            batteryLevel: level >= 0 ? Double(level) : nil,
+            thermalState: ThermalLevel.current
+        )
+    }
+
+    /// Settings worth pointing out before reading the results.
+    var notes: [String] {
+        var notes: [String] = []
+        if lowPowerMode { notes.append("低电量模式") }
+        if batteryState == "charging" || batteryState == "full" { notes.append("连接电源") }
+        if thermalState >= 1 { notes.append("开始时已\(ThermalLevel.title(thermalState))") }
+        return notes
+    }
+}
+
+/// ProcessInfo.ThermalState as a number that can go in the CSV: 0 nominal … 3 critical.
+enum ThermalLevel {
+    static var current: Int {
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal: 0
+        case .fair: 1
+        case .serious: 2
+        case .critical: 3
+        @unknown default: 3
+        }
+    }
+
+    static func title(_ level: Int) -> String {
+        switch level {
+        case ...0: "正常"
+        case 1: "偏热"
+        case 2: "过热"
+        default: "严重过热"
+        }
+    }
+}

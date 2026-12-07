@@ -171,6 +171,7 @@ final class BenchmarkRun: @unchecked Sendable {
     }
 
     let configuration: RunConfiguration
+    private let environment: RunEnvironment
     private let event: @Sendable (Event) -> Void
     private let controlQueue = DispatchQueue(label: "com.fei.ipadstresstest.session", qos: .userInitiated)
     private let cpuQueue = DispatchQueue(
@@ -193,12 +194,18 @@ final class BenchmarkRun: @unchecked Sendable {
     private var previousElapsed = 0.0
     private var previousTotals = Totals()
     private var recentSamples: [RunSample] = []
+    private var stopSampled = false
+    private var stopSampleError: String?
 
     // Only gpuQueue advances the rendering sequence.
     private var submittedFrame = 0
 
-    init(configuration: RunConfiguration, event: @escaping @Sendable (Event) -> Void) {
+    init(
+        configuration: RunConfiguration, environment: RunEnvironment,
+        event: @escaping @Sendable (Event) -> Void
+    ) {
         self.configuration = configuration
+        self.environment = environment
         self.event = event
     }
 
@@ -207,11 +214,15 @@ final class BenchmarkRun: @unchecked Sendable {
     }
 
     func stop(_ reason: StopReason, error: String? = nil) {
-        stopRequest.withLock { pending in
-            guard pending == nil else { return }
+        let isFirstRequest = stopRequest.withLock { pending -> Bool in
+            guard pending == nil else { return false }
             pending = StopRequest(reason: reason, error: error)
             stopping.store(true, ordering: .releasing)
+            return true
         }
+        // Close the last interval now. Waiting for in-flight GPU frames to drain (up to a second on
+        // slower GPUs) would otherwise add idle time to it and make the end of every chart dip.
+        if isFirstRequest { controlQueue.async { self.sampleAtStop() } }
     }
 
     private var isStopping: Bool { stopping.load(ordering: .acquiring) }
@@ -226,7 +237,7 @@ final class BenchmarkRun: @unchecked Sendable {
                 event(.finished(nil, error: nil))
                 return
             }
-            files = try RunFiles(configuration: configuration)
+            files = try RunFiles(configuration: configuration, environment: environment)
             previousCPUTicks = SystemCPUTicks.read()
             gpuStartedAt = CACurrentMediaTime()
             started = clock.now
@@ -349,7 +360,8 @@ final class BenchmarkRun: @unchecked Sendable {
             gpuMeanMilliseconds: gpuMean,
             cpuSystemPercent: cpuPercent,
             gpuActivePercent: gpuReading?.percent,
-            gpuActiveThrough: gpuReading?.elapsedThrough
+            gpuActiveThrough: gpuReading?.elapsedThrough,
+            thermalState: ThermalLevel.current
         )
         previousElapsed = elapsed
         previousTotals = reading
@@ -359,25 +371,37 @@ final class BenchmarkRun: @unchecked Sendable {
         if recentSamples.count > 90 { recentSamples.removeFirst() }
     }
 
-    private func finish() {
+    private func sampleAtStop() {
+        guard !stopSampled else { return }
+        stopSampled = true
         timer?.cancel()
         timer = nil
+        do {
+            try sample()
+        } catch {
+            stopSampleError = error.localizedDescription
+        }
+    }
+
+    private func finish() {
+        // Normally already done when the stop was requested; this covers any other way the workers end.
+        sampleAtStop()
         guard let files else {
             event(.finished(nil, error: nil))
             return
         }
 
         var request = stopRequest.withLock { $0 } ?? StopRequest(reason: .completed, error: nil)
-        do {
-            try sample()
-        } catch {
-            request = StopRequest(reason: .failed, error: error.localizedDescription)
+        if let stopSampleError {
+            request = StopRequest(reason: .failed, error: stopSampleError)
         }
+        // The checksum covers every finished batch, including those that completed after the stop.
+        let checksum = totals.withLock { $0.cpuChecksum }
 
         do {
             let report = try files.finish(
                 reason: request.reason, elapsed: previousElapsed,
-                checksum: configuration.cpuEnabled ? previousTotals.cpuChecksum : nil, error: request.error
+                checksum: configuration.cpuEnabled ? checksum : nil, error: request.error
             )
             event(.finished(report, error: report.record.error))
         } catch {
