@@ -629,6 +629,54 @@ private struct CurveChart: View {
     let value: (RunSample) -> Double?
     @Environment(\.language) private var t
 
+    private static let plotHeight: CGFloat = 115
+
+    private struct Point {
+        let seconds: Double
+        let reading: Double
+    }
+
+    var body: some View {
+        if samples.count >= 2 {
+            let points = samples.compactMap { sample in
+                value(sample).map { Point(seconds: sample.elapsedSeconds, reading: $0) }
+            }
+            let time = timeDomain
+            let xTicks = [time.lowerBound, (time.lowerBound + time.upperBound) / 2, time.upperBound]
+            let yDomain = range ?? Self.automaticRange(points.map(\.reading))
+            let yTicks = Self.ticks(yDomain)
+
+            // Swift Charts draws only the line and the grid. Its axis labels kept every earlier drawing
+            // of the chart alive, about 10 MB a minute in a run that redraws once a second, so the
+            // labels are plain Text beside and below the plot.
+            HStack(alignment: .top, spacing: 6) {
+                ValueAxisLabels(ticks: yTicks, domain: yDomain, height: Self.plotHeight)
+                VStack(spacing: 4) {
+                    Chart {
+                        // One vectorized plot for the whole line rather than a LineMark per sample.
+                        LinePlot(points, x: .value(t("chart.elapsed"), \.seconds), y: .value(unit, \.reading))
+                            .foregroundStyle(color)
+                            .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                    }
+                    .chartXScale(domain: time)
+                    .chartYScale(domain: yDomain)
+                    .chartXAxis { AxisMarks(values: xTicks) { _ in AxisGridLine() } }
+                    .chartYAxis { AxisMarks(values: yTicks) { _ in AxisGridLine() } }
+                    .frame(height: Self.plotHeight)
+
+                    ZStack {
+                        Text(timeLabel(xTicks[0])).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(timeLabel(xTicks[1]))
+                        Text(timeLabel(xTicks[2])).frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(DashboardColors.muted)
+                }
+            }
+            .padding(.top, 3)
+        }
+    }
+
     /// From the start of the first sample to the last one, so the line fills the chart's width.
     private var timeDomain: ClosedRange<Double> {
         let start = samples.first.map { max(0, $0.elapsedSeconds - $0.intervalSeconds) } ?? 0
@@ -636,39 +684,59 @@ private struct CurveChart: View {
         return start...max(end, start + 1)
     }
 
-    var body: some View {
-        if samples.count >= 2 {
-            let elapsedLabel = t("chart.elapsed")
-            Chart(samples) { sample in
-                if let reading = value(sample) {
-                    LineMark(
-                        x: .value(elapsedLabel, sample.elapsedSeconds),
-                        y: .value(unit, reading)
-                    )
-                    .foregroundStyle(color)
-                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                }
-            }
-            .chartXAxis {
-                AxisMarks(values: .automatic(desiredCount: 3)) { value in
-                    AxisGridLine()
-                    if let seconds = value.as(Double.self) {
-                        AxisValueLabel { Text(timeLabel(seconds)).monospacedDigit() }
-                    }
-                }
-            }
-            .chartXScale(domain: timeDomain)
-            .chartYScale(domain: range ?? automaticRange)
-            .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) }
-            .frame(height: 115)
-            .padding(.top, 3)
-        }
+    /// Starts at zero like the fixed ranges and ends at a round number above the highest reading.
+    private static func automaticRange(_ readings: [Double]) -> ClosedRange<Double> {
+        let highest = readings.max() ?? 1
+        return 0...roundedUp(max(1, highest * 1.1))
     }
 
-    /// Starts at zero like the fixed ranges, with headroom above the highest reading.
-    private var automaticRange: ClosedRange<Double> {
-        let highest = samples.compactMap(value).max() ?? 1
-        return 0...max(1, highest * 1.15)
+    /// Rounds up to 1, 2, 3, 4, 5, 6 or 8 times a power of ten, so that half of it is a short label too.
+    private static func roundedUp(_ value: Double) -> Double {
+        let magnitude = pow(10, floor(log10(value)))
+        let factor = [1, 2, 3, 4, 5, 6, 8].first { $0 * magnitude >= value } ?? 10
+        return factor * magnitude
+    }
+
+    /// Every step of a small whole-number scale such as the thermal state's 0–3; otherwise the
+    /// bottom, middle and top of the range.
+    private static func ticks(_ domain: ClosedRange<Double>) -> [Double] {
+        let span = domain.upperBound - domain.lowerBound
+        if span <= 3, span == span.rounded() {
+            return Array(stride(from: domain.lowerBound, through: domain.upperBound, by: 1))
+        }
+        return [domain.lowerBound, domain.lowerBound + span / 2, domain.upperBound]
+    }
+}
+
+/// The value labels left of a chart, each level with its grid line but kept within the plot's height.
+private struct ValueAxisLabels: View {
+    let ticks: [Double]
+    let domain: ClosedRange<Double>
+    let height: CGFloat
+    @ScaledMetric(relativeTo: .caption2) private var lineHeight: CGFloat = 13
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            // Sizes the column to the widest label.
+            VStack(alignment: .trailing, spacing: 0) {
+                ForEach(ticks, id: \.self) { Text(number($0)) }
+            }
+            .hidden()
+            ForEach(ticks, id: \.self) { tick in
+                Text(number(tick)).offset(y: offset(tick))
+            }
+        }
+        .frame(height: height, alignment: .top)
+        .font(.caption2.monospacedDigit())
+        .foregroundStyle(DashboardColors.muted)
+        .accessibilityHidden(true)
+    }
+
+    private func offset(_ tick: Double) -> CGFloat {
+        let span = domain.upperBound - domain.lowerBound
+        let fraction = span > 0 ? (tick - domain.lowerBound) / span : 0
+        let center = height * (1 - CGFloat(fraction))
+        return min(max(0, center - lineHeight / 2), height - lineHeight)
     }
 }
 
