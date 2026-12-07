@@ -1,0 +1,6 @@
+// The app's version, in one place.
+// MARKETING_VERSION is the user-facing version (CFBundleShortVersionString), following semantic versioning.
+// CURRENT_PROJECT_VERSION is the build number (CFBundleVersion); it only ever goes up.
+// Change both with scripts/bump-version.sh and describe the release in CHANGELOG.md.
+MARKETING_VERSION = 1.2
+CURRENT_PROJECT_VERSION = 3

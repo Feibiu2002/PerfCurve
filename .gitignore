@@ -7,3 +7,6 @@ xcuserdata/
 *.ipa
 *.mobileprovision
 *.p12
+
+# Personal signing settings (see Config/Local.xcconfig.example)
+Config/Local.xcconfig

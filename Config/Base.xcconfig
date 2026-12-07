@@ -1,0 +1,6 @@
+// Build settings shared by both configurations of the app target.
+#include "Version.xcconfig"
+
+// Personal code-signing settings stay out of git. Copy Local.xcconfig.example to
+// Local.xcconfig and set your team; without it the simulator build still works.
+#include? "Local.xcconfig"
