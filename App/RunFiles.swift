@@ -45,14 +45,8 @@ struct RunConfiguration: Codable, Sendable {
 enum StopReason: String, Codable, Sendable {
     case completed, stopped, inactive, interrupted, failed
 
-    var title: String {
-        switch self {
-        case .completed: "已完成"
-        case .stopped: "手动停止"
-        case .inactive: "离开前台"
-        case .interrupted: "运行中断"
-        case .failed: "运行失败"
-        }
+    func title(_ t: AppLanguage) -> String {
+        t("stopReason.\(rawValue)")
     }
 }
 
@@ -163,7 +157,7 @@ enum RunMetric: String, Identifiable, CaseIterable, Sendable {
 
     var id: String { rawValue }
     var title: String { rawValue.uppercased() }
-    var unit: String { self == .cpu ? "批次/秒" : "离屏帧/秒" }
+    func unit(_ t: AppLanguage) -> String { t("unit.\(rawValue)") }
 
     func isEnabled(in configuration: RunConfiguration) -> Bool {
         self == .cpu ? configuration.cpuEnabled : configuration.gpuEnabled

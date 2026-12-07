@@ -3,9 +3,11 @@ import Metal
 import QuartzCore
 import Synchronization
 
+/// Carries a Localizable key; the message is looked up in the app's language when shown.
 private struct BenchmarkFailure: LocalizedError {
-    let message: String
-    var errorDescription: String? { message }
+    let key: String
+    init(_ key: String) { self.key = key }
+    var errorDescription: String? { AppLanguage.current(key) }
 }
 
 private final class MatrixWorker: @unchecked Sendable {
@@ -14,7 +16,7 @@ private final class MatrixWorker: @unchecked Sendable {
 
     init(seed: UInt32) throws {
         guard let matrix = stress_matrix_create(seed) else {
-            throw BenchmarkFailure(message: "无法分配 CPU 测试缓冲区。")
+            throw BenchmarkFailure("error.cpuBuffer")
         }
         self.matrix = matrix
     }
@@ -39,23 +41,23 @@ private final class MetalWorkload: @unchecked Sendable {
 
     init(configuration: RunConfiguration) throws {
         guard let device = MTLCreateSystemDefaultDevice() else {
-            throw BenchmarkFailure(message: "这台设备无法创建 Metal 对象。")
+            throw BenchmarkFailure("error.metalDevice")
         }
         guard let queue = device.makeCommandQueue(),
               let shaderURL = Bundle.main.url(forResource: "StressShader", withExtension: "metal") else {
-            throw BenchmarkFailure(message: "无法找到 GPU 测试的着色器。")
+            throw BenchmarkFailure("error.shaderMissing")
         }
         let source = try String(contentsOf: shaderURL, encoding: .utf8)
         let library = try device.makeLibrary(source: source, options: nil)
         guard let vertex = library.makeFunction(name: "stress_vertex") else {
-            throw BenchmarkFailure(message: "无法加载 GPU 测试的着色器函数。")
+            throw BenchmarkFailure("error.shaderFunction")
         }
         self.queue = queue
 
         let pixelFormat = MTLPixelFormat.bgra8Unorm
         func makePipeline(fragment name: String, label: String) throws -> MTLRenderPipelineState {
             guard let fragment = library.makeFunction(name: name) else {
-                throw BenchmarkFailure(message: "无法加载 GPU 测试的着色器函数。")
+                throw BenchmarkFailure("error.shaderFunction")
             }
             let descriptor = MTLRenderPipelineDescriptor()
             descriptor.label = label
@@ -75,7 +77,7 @@ private final class MetalWorkload: @unchecked Sendable {
         func makeTarget(usage: MTLTextureUsage) throws -> MTLTexture {
             targetDescriptor.usage = usage
             guard let target = device.makeTexture(descriptor: targetDescriptor) else {
-                throw BenchmarkFailure(message: "无法分配 GPU 离屏纹理。")
+                throw BenchmarkFailure("error.gpuTexture")
             }
             return target
         }
@@ -93,7 +95,7 @@ private final class MetalWorkload: @unchecked Sendable {
         inputDescriptor.storageMode = .shared
         inputDescriptor.usage = .shaderRead
         guard let input = device.makeTexture(descriptor: inputDescriptor) else {
-            throw BenchmarkFailure(message: "无法创建 GPU 输入纹理。")
+            throw BenchmarkFailure("error.gpuInput")
         }
         self.input = input
 
@@ -113,7 +115,7 @@ private final class MetalWorkload: @unchecked Sendable {
 
     func encode(slot: Int, framePhase: Float) throws -> MTLCommandBuffer {
         guard let buffer = queue.makeCommandBuffer() else {
-            throw BenchmarkFailure(message: "无法提交 GPU 渲染命令。")
+            throw BenchmarkFailure("error.gpuCommand")
         }
         buffer.label = "Offscreen stress frame"
         let surfaces = targets[slot]
@@ -137,7 +139,7 @@ private final class MetalWorkload: @unchecked Sendable {
         pass.colorAttachments[0].loadAction = .dontCare
         pass.colorAttachments[0].storeAction = .store
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else {
-            throw BenchmarkFailure(message: "无法提交 GPU 渲染命令。")
+            throw BenchmarkFailure("error.gpuCommand")
         }
 
         var phase = framePhase
@@ -311,7 +313,7 @@ final class BenchmarkRun: @unchecked Sendable {
                         }
                     }
                 } else {
-                    self.stop(.failed, error: buffer.error?.localizedDescription ?? "GPU 命令执行失败。")
+                    self.stop(.failed, error: buffer.error?.localizedDescription ?? AppLanguage.current("error.gpuFailed"))
                 }
                 self.gpuQueue.async { self.submitGPU(workload, slot: slot) }
             }

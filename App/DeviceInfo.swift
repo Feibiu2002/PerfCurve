@@ -33,23 +33,29 @@ struct DeviceInfo: Codable, Sendable {
         }
     }
 
-    /// "iPhone 18 Pro Max · A20 Pro · iOS 27.2.1"
-    var summary: String {
-        let model = isSimulator ? "\(modelName)（模拟器）" : modelName
-        return [model, chipName, "\(systemName) \(systemVersion)"]
+    /// "iPhone 18 Pro Max (Simulator)" in the simulator, otherwise the model name.
+    func displayName(_ t: AppLanguage) -> String {
+        isSimulator ? t("device.simulator", modelName) : modelName
+    }
+
+    /// "iPhone 18 Pro Max  ·  A20 Pro  ·  iOS 27.2.1"
+    func summary(_ t: AppLanguage) -> String {
+        [displayName(t), chipName, "\(systemName) \(systemVersion)"]
             .compactMap { $0 }
             .joined(separator: "  ·  ")
     }
 
-    /// "6 核 CPU（2 性能 + 4 能效）  ·  12 GB 内存". Nil in the simulator, which reports the Mac's hardware.
-    var hardwareSummary: String? {
+    /// "6-core CPU (2 performance + 4 efficiency)  ·  12 GB memory".
+    /// Nil in the simulator, which reports the Mac's hardware.
+    func hardwareSummary(_ t: AppLanguage) -> String? {
         guard !isSimulator else { return nil }
-        var cpu = "\(cpuCores) 核 CPU"
-        if let performanceCores, let efficiencyCores {
-            cpu += "（\(performanceCores) 性能 + \(efficiencyCores) 能效）"
+        let cpu = if let performanceCores, let efficiencyCores {
+            t("device.cpuCoresSplit", cpuCores, performanceCores, efficiencyCores)
+        } else {
+            t("device.cpuCores", cpuCores)
         }
         let gigabytes = Int((Double(memoryBytes) / 1_073_741_824).rounded(.up))
-        return "\(cpu)  ·  \(gigabytes) GB 内存"
+        return "\(cpu)  ·  \(t("device.memory", gigabytes))"
     }
 
     private static func detect() -> DeviceInfo {
@@ -186,11 +192,11 @@ struct RunEnvironment: Codable, Sendable {
     }
 
     /// Settings worth pointing out before reading the results.
-    var notes: [String] {
+    func notes(_ t: AppLanguage) -> [String] {
         var notes: [String] = []
-        if lowPowerMode { notes.append("低电量模式") }
-        if batteryState == "charging" || batteryState == "full" { notes.append("连接电源") }
-        if thermalState >= 1 { notes.append("开始时已\(ThermalLevel.title(thermalState))") }
+        if lowPowerMode { notes.append(t("environment.lowPowerMode")) }
+        if batteryState == "charging" || batteryState == "full" { notes.append(t("environment.power")) }
+        if thermalState >= 1 { notes.append(t("environment.warmStart", ThermalLevel.title(thermalState, t))) }
         return notes
     }
 }
@@ -207,12 +213,7 @@ enum ThermalLevel {
         }
     }
 
-    static func title(_ level: Int) -> String {
-        switch level {
-        case ...0: "正常"
-        case 1: "偏热"
-        case 2: "过热"
-        default: "严重过热"
-        }
+    static func title(_ level: Int, _ t: AppLanguage) -> String {
+        t("thermal.\(min(max(level, 0), 3))")
     }
 }

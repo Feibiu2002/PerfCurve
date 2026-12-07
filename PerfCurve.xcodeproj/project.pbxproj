@@ -9,9 +9,9 @@
 			attributes = { LastUpgradeCheck = 2720; };
 			buildConfigurationList = A15000000000000000000002;
 			compatibilityVersion = "Xcode 15.0";
-			developmentRegion = "zh-Hans";
+			developmentRegion = "zh-Hant";
 			hasScannedForEncodings = 0;
-			knownRegions = ("zh-Hans", en, Base);
+			knownRegions = ("zh-Hant", "zh-Hans", en, Base);
 			mainGroup = A15000000000000000000003;
 			productRefGroup = A15000000000000000000004;
 			projectDirPath = "";
@@ -99,6 +99,10 @@
 				A15000000000000000000018,
 				A15000000000000000000019,
 				A1500000000000000000001A,
+				A1500000000000000000001B,
+				A1500000000000000000001C,
+				A1500000000000000000001D,
+				A1500000000000000000001E,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -128,6 +132,8 @@
 				A15000000000000000000027,
 				A15000000000000000000028,
 				A15000000000000000000029,
+				A1500000000000000000002A,
+				A1500000000000000000002B,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -140,7 +146,7 @@
 		A1500000000000000000000D = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (A15000000000000000000024, A15000000000000000000025);
+			files = (A15000000000000000000024, A15000000000000000000025, A1500000000000000000002C, A1500000000000000000002D);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		A1500000000000000000000E = {
@@ -204,6 +210,10 @@
 		A15000000000000000000018 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceInfo.swift; sourceTree = "<group>"; };
 		A15000000000000000000019 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceModels.swift; sourceTree = "<group>"; };
 		A1500000000000000000001A = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Telemetry.swift; sourceTree = "<group>"; };
+		A1500000000000000000001B = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Localization.swift; sourceTree = "<group>"; };
+		A1500000000000000000001C = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BenchmarkScreen.swift; sourceTree = "<group>"; };
+		A1500000000000000000001D = { isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+		A1500000000000000000001E = { isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
 		A15000000000000000000031 = { isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
 		A15000000000000000000032 = { isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Version.xcconfig; sourceTree = "<group>"; };
 		A15000000000000000000020 = { isa = PBXBuildFile; fileRef = A15000000000000000000010; };
@@ -216,6 +226,10 @@
 		A15000000000000000000027 = { isa = PBXBuildFile; fileRef = A15000000000000000000018; };
 		A15000000000000000000028 = { isa = PBXBuildFile; fileRef = A15000000000000000000019; };
 		A15000000000000000000029 = { isa = PBXBuildFile; fileRef = A1500000000000000000001A; };
+		A1500000000000000000002A = { isa = PBXBuildFile; fileRef = A1500000000000000000001B; };
+		A1500000000000000000002B = { isa = PBXBuildFile; fileRef = A1500000000000000000001C; };
+		A1500000000000000000002C = { isa = PBXBuildFile; fileRef = A1500000000000000000001D; };
+		A1500000000000000000002D = { isa = PBXBuildFile; fileRef = A1500000000000000000001E; };
 	};
 	rootObject = A15000000000000000000001;
 }
