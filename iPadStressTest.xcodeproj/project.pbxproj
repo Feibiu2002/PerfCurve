@@ -96,6 +96,7 @@
 				A15000000000000000000015,
 				A15000000000000000000016,
 				A15000000000000000000017,
+				A15000000000000000000019,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -122,6 +123,7 @@
 				A15000000000000000000022,
 				A15000000000000000000023,
 				A15000000000000000000026,
+				A15000000000000000000028,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -191,6 +193,7 @@
 		A15000000000000000000015 = { isa = PBXFileReference; explicitFileType = text; path = StressShader.metal; sourceTree = "<group>"; };
 		A15000000000000000000016 = { isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A15000000000000000000017 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Utilization.swift; sourceTree = "<group>"; };
+		A15000000000000000000019 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceModels.swift; sourceTree = "<group>"; };
 		A15000000000000000000031 = { isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
 		A15000000000000000000032 = { isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Version.xcconfig; sourceTree = "<group>"; };
 		A15000000000000000000020 = { isa = PBXBuildFile; fileRef = A15000000000000000000010; };
@@ -200,6 +203,7 @@
 		A15000000000000000000024 = { isa = PBXBuildFile; fileRef = A15000000000000000000015; };
 		A15000000000000000000025 = { isa = PBXBuildFile; fileRef = A15000000000000000000016; };
 		A15000000000000000000026 = { isa = PBXBuildFile; fileRef = A15000000000000000000017; };
+		A15000000000000000000028 = { isa = PBXBuildFile; fileRef = A15000000000000000000019; };
 	};
 	rootObject = A15000000000000000000001;
 }
