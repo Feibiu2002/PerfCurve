@@ -26,6 +26,7 @@ struct BenchmarkScreen: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var cpuEnabled = true
     @State private var gpuEnabled = true
+    @AppStorage("thermalProtection") private var thermalProtection = true
     @State private var duration = TestDuration.twenty
     @State private var customMinutes = ""
     @State private var showingHistory = false
@@ -199,10 +200,15 @@ struct BenchmarkScreen: View {
             }
             .dashboardPanel()
 
+            protectionToggle
+
             Button {
                 guard let minutes else { return }
                 editingDuration = false
-                model.start(durationSeconds: minutes * 60, cpuEnabled: cpuEnabled, gpuEnabled: gpuEnabled)
+                model.start(
+                    durationSeconds: minutes * 60, cpuEnabled: cpuEnabled, gpuEnabled: gpuEnabled,
+                    thermalProtection: thermalProtection
+                )
             } label: {
                 Label(t("setup.start"), systemImage: "play.fill")
                     .font(.headline)
@@ -210,9 +216,35 @@ struct BenchmarkScreen: View {
                     .foregroundStyle(DashboardColors.background)
             }
             .buttonStyle(.borderedProminent)
-            .disabled(model.phase != .ready || minutes == nil || (!cpuEnabled && !gpuEnabled))
+            .disabled(model.phase != .ready || minutes == nil || (!cpuEnabled && !gpuEnabled) || tooHotToStart)
             .accessibilityIdentifier("start-test")
         }
+    }
+
+    private var tooHotToStart: Bool { thermalProtection && model.thermalLevel >= 3 }
+
+    private var protectionToggle: some View {
+        Toggle(isOn: $thermalProtection) {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(t("protection.title"), systemImage: "thermometer.high")
+                    .font(.headline)
+                    .foregroundStyle(.orange)
+                Text(t("protection.detail"))
+                    .font(.subheadline)
+                    .foregroundStyle(DashboardColors.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                if tooHotToStart {
+                    Text(t("protection.tooHot"))
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("too-hot-to-start")
+                }
+            }
+        }
+        .tint(.orange)
+        .accessibilityIdentifier("thermal-protection")
+        .dashboardPanel(tint: tooHotToStart ? Color.red.opacity(0.5) : DashboardColors.border)
     }
 
     private func loadToggle(_ metric: RunMetric, icon: String, detail: String, enabled: Binding<Bool>) -> some View {
@@ -254,6 +286,13 @@ struct BenchmarkScreen: View {
                 Text(t("running.target", timeLabel(total)))
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(DashboardColors.muted)
+                Label(
+                    t(configuration.thermalProtection == true ? "running.protectionOn" : "running.protectionOff"),
+                    systemImage: "thermometer.high"
+                )
+                .font(.footnote)
+                .foregroundStyle(DashboardColors.muted)
+                .accessibilityIdentifier("running-protection")
 
                 Divider().padding(.vertical, 3)
                 LazyVGrid(columns: columns, spacing: 12) {
@@ -539,7 +578,11 @@ private func runContext(_ record: RunRecord, _ t: AppLanguage, date: Bool = true
     let started = date ? [record.startedAt.formatted(.dateTime.month().day().hour().minute().locale(t.locale))] : []
     let device = record.device?.displayName(t) ?? DeviceModels.names[record.deviceModel] ?? record.deviceModel
     let version = record.appBuild.map { "v\(record.appVersion) (\($0))" } ?? "v\(record.appVersion)"
-    let conditions = notes ? record.environment?.notes(t) ?? [] : []
+    var conditions = notes ? record.environment?.notes(t) ?? [] : []
+    // Only an explicit "off": records from before 3.2 had no protection to turn off.
+    if notes && record.configuration.thermalProtection == false {
+        conditions.append(t("environment.protectionOff"))
+    }
     return (started + [device, version] + conditions).joined(separator: "  ·  ")
 }
 

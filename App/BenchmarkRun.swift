@@ -334,20 +334,26 @@ final class BenchmarkRun: @unchecked Sendable {
     private func tick() {
         guard !isStopping else { return }
         do {
-            try sample()
+            let latest = try sample()
             event(.sample(recentSamples))
+            // Serious is where throttling shows, so only critical, the last level before the system
+            // steps in, ends the run. The row just written shows the state that stopped it.
+            if configuration.thermalProtection == true, let thermal = latest?.thermalState, thermal >= 3 {
+                stop(.overheated)
+            }
         } catch {
             stop(.failed, error: error.localizedDescription)
         }
     }
 
-    private func sample() throws {
-        guard let started, let files else { return }
+    @discardableResult
+    private func sample() throws -> RunSample? {
+        guard let started, let files else { return nil }
         let (reading, instant) = totals.withLock { ($0, clock.now) }
         let duration = started.duration(to: instant).components
         let elapsed = Double(duration.seconds) + Double(duration.attoseconds) / 1e18
         let interval = elapsed - previousElapsed
-        guard interval >= 0.001 else { return }
+        guard interval >= 0.001 else { return nil }
 
         let currentCPUTicks = SystemCPUTicks.read()
         let cpuPercent = previousCPUTicks.flatMap { previous in currentCPUTicks?.percent(since: previous) }
@@ -375,6 +381,7 @@ final class BenchmarkRun: @unchecked Sendable {
 
         recentSamples.append(sample)
         if recentSamples.count > 90 { recentSamples.removeFirst() }
+        return sample
     }
 
     private func sampleAtStop() {

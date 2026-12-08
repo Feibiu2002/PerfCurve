@@ -39,6 +39,8 @@ final class BenchmarkModel {
     private(set) var history: [RunEntry] = []
     /// The newest saved run. Set as soon as a run finishes, before the history is read again.
     private(set) var latestID: UUID?
+    /// The current ThermalLevel, kept up to date so a run is not offered while the device is critical.
+    private(set) var thermalLevel = ThermalLevel.current
     var message: String?
     var configuration: RunConfiguration? { run?.configuration }
 
@@ -48,6 +50,15 @@ final class BenchmarkModel {
     @ObservationIgnored private var restored = false
     @ObservationIgnored private var previousIdleTimer = false
     @ObservationIgnored private var backgroundTask = UIBackgroundTaskIdentifier.invalid
+
+    init() {
+        // The model lives as long as the app, so the observer is never removed.
+        NotificationCenter.default.addObserver(
+            forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.thermalLevel = ThermalLevel.current }
+        }
+    }
 
     func restore() async {
         guard !restored else { return }
@@ -119,15 +130,17 @@ final class BenchmarkModel {
         }
     }
 
-    func start(durationSeconds: Int, cpuEnabled: Bool, gpuEnabled: Bool) {
+    func start(durationSeconds: Int, cpuEnabled: Bool, gpuEnabled: Bool, thermalProtection: Bool) {
+        thermalLevel = ThermalLevel.current
         guard phase == .ready, durationSeconds > 0, cpuEnabled || gpuEnabled,
+              !(thermalProtection && thermalLevel >= 3),
               UIApplication.shared.applicationState == .active else { return }
 
         let id = UUID()
         let environment = RunEnvironment.capture()
         let configuration = RunConfiguration(
             durationSeconds: durationSeconds, cpuEnabled: cpuEnabled, gpuEnabled: gpuEnabled,
-            display: environment.display ?? .fallback
+            thermalProtection: thermalProtection, display: environment.display ?? .fallback
         )
         let nextProbe = DeviceProbe()
         nextProbe.start()
@@ -182,6 +195,8 @@ final class BenchmarkModel {
                 latestID = report.id
             }
             if let error { message = error }
+            // A run that protection just stopped should not be offered again until the device cools.
+            thermalLevel = ThermalLevel.current
             UIApplication.shared.isIdleTimerDisabled = previousIdleTimer
             probe?.stop()
             probe = nil

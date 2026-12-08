@@ -24,11 +24,15 @@ struct RunConfiguration: Codable, Sendable {
     let gpuHeight: Int
     let gpuInFlight: Int
     let workloadVersion: Int
+    /// Stop when the system reports a critical thermal state. Added in 3.2; nil in older records,
+    /// which had no such stop.
+    let thermalProtection: Bool?
 
-    init(durationSeconds: Int, cpuEnabled: Bool, gpuEnabled: Bool, display: DisplayInfo) {
+    init(durationSeconds: Int, cpuEnabled: Bool, gpuEnabled: Bool, thermalProtection: Bool, display: DisplayInfo) {
         self.durationSeconds = durationSeconds
         self.cpuEnabled = cpuEnabled
         self.gpuEnabled = gpuEnabled
+        self.thermalProtection = thermalProtection
         cpuWorkers = Self.currentCPUWorkers
         cpuMatrixSide = Int(stress_matrix_side)
         gpuWidth = display.width
@@ -43,7 +47,8 @@ struct RunConfiguration: Codable, Sendable {
 }
 
 enum StopReason: String, Codable, Sendable {
-    case completed, stopped, inactive, interrupted, failed
+    /// `overheated`: thermal protection stopped the run at the critical thermal state.
+    case completed, stopped, inactive, interrupted, failed, overheated
 
     func title(_ t: AppLanguage) -> String {
         t("stopReason.\(rawValue)")

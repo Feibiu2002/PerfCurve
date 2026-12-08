@@ -2,6 +2,18 @@
 
 本檔案記錄每個版本的重要變化。格式參考 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/)，版本號遵循[語意化版本](https://semver.org/lang/zh-TW/)。
 
+## [Unreleased]
+
+### 新增
+
+- 過熱保護（構想來自 MushroomMetal）：
+  - 系統回報「嚴重過熱」時自動停止測試，報告的結束原因顯示「過熱停止」。
+  - 「過熱」時仍會繼續，才能記錄降頻的過程。
+  - 預設開啟，可以在設定畫面關閉，選擇會被記住。關閉時，報告會標出「過熱保護關閉」。
+  - 保護開啟、而裝置已經「嚴重過熱」時，不能開始測試，設定畫面會說明原因。
+  - 測試中會顯示保護是否開啟。
+  - `run.json` 的測試設定新增 `thermalProtection`。
+
 ## [3.1.0] - 2026-12-08
 
 ### 新增
@@ -95,6 +107,7 @@
 
 - 首次公開發布：只支援 iPad，包含 6 執行緒 CPU 負載、Metal GPU 負載、即時圖表和 CSV 匯出。
 
+[Unreleased]: https://github.com/Feibiu2002/PerfCurve/compare/v3.1.0...HEAD
 [3.1.0]: https://github.com/Feibiu2002/PerfCurve/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/Feibiu2002/PerfCurve/compare/v2.0.0...v3.0.0
 [2.0.0]: https://github.com/Feibiu2002/PerfCurve/compare/v1.2.0...v2.0.0

@@ -967,6 +967,29 @@
         }
       }
     },
+    "environment.protectionOff" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Overheat protection off"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "过热保护关闭"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "過熱保護關閉"
+          }
+        }
+      }
+    },
     "environment.warmStart" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1519,6 +1542,75 @@
         }
       }
     },
+    "protection.detail" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stops the test when the system reports Critical. It keeps running at Serious so the throttling is recorded."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系统报告“严重过热”时自动停止测试。“过热”时仍会继续，以便记录降频过程。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系統回報「嚴重過熱」時自動停止測試。「過熱」時仍會繼續，才能記錄降頻的過程。"
+          }
+        }
+      }
+    },
+    "protection.title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Overheat Protection"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "过热保护"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "過熱保護"
+          }
+        }
+      }
+    },
+    "protection.tooHot" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The device is at Critical right now. Let it cool down, or turn off Overheat Protection."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设备目前“严重过热”。请等设备降温，或关闭过热保护。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "裝置目前「嚴重過熱」。請等裝置降溫，或關閉過熱保護。"
+          }
+        }
+      }
+    },
     "reading.appCPU" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2025,6 +2117,52 @@
         }
       }
     },
+    "running.protectionOff" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Overheat protection off"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "过热保护已关闭"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "過熱保護已關閉"
+          }
+        }
+      }
+    },
+    "running.protectionOn" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Overheat protection: stops at Critical"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "过热保护：达到“严重过热”时自动停止"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "過熱保護：達到「嚴重過熱」時自動停止"
+          }
+        }
+      }
+    },
     "running.stop" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2458,6 +2596,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "執行中斷"
+          }
+        }
+      }
+    },
+    "stopReason.overheated" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Overheated"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "过热停止"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "過熱停止"
           }
         }
       }
