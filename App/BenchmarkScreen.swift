@@ -22,7 +22,6 @@ private enum DashboardColors {
 struct BenchmarkScreen: View {
     let model: BenchmarkModel
     @AppStorage(AppLanguage.storageKey) private var language = AppLanguage.standard
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var cpuEnabled = true
     @State private var gpuEnabled = true
@@ -72,12 +71,6 @@ struct BenchmarkScreen: View {
         .environment(\.language, language)
         .environment(\.locale, language.locale)
         .task { await model.restore() }
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active { model.interrupt() }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
-            model.interrupt()
-        }
         .alert(t("alert.title"), isPresented: Binding(
             get: { model.message != nil },
             set: { if !$0 { model.message = nil } }

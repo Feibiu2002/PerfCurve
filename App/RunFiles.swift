@@ -47,6 +47,8 @@ struct RunConfiguration: Codable, Sendable {
 }
 
 enum StopReason: String, Codable, Sendable {
+    /// `inactive`: the app went to the background. Before 3.3 a popup that only covered the app,
+    /// such as the AirPods card or Control Center, ended the run this way too.
     /// `overheated`: thermal protection stopped the run at the critical thermal state.
     case completed, stopped, inactive, interrupted, failed, overheated
 

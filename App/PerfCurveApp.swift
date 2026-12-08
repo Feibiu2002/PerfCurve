@@ -52,11 +52,21 @@ final class BenchmarkModel {
     @ObservationIgnored private var backgroundTask = UIBackgroundTaskIdentifier.invalid
 
     init() {
-        // The model lives as long as the app, so the observer is never removed.
+        // The model lives as long as the app, so the observers are never removed.
         NotificationCenter.default.addObserver(
             forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.thermalLevel = ThermalLevel.current }
+        }
+        // A run ends only when the app goes to the background, where it may not use the GPU. Popups
+        // such as the AirPods card or Control Center only make the app inactive: it stays on screen
+        // and keeps running. Notification Center covers the whole screen and does send the app to
+        // the background. No queue, so the run stops before the system's background handling goes
+        // on and no GPU work is committed after it.
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.interrupt() }
         }
     }
 
