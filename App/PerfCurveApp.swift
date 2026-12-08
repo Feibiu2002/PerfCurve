@@ -50,6 +50,11 @@ final class BenchmarkModel {
     @ObservationIgnored private var restored = false
     @ObservationIgnored private var previousIdleTimer = false
     @ObservationIgnored private var backgroundTask = UIBackgroundTaskIdentifier.invalid
+    @ObservationIgnored private var backgroundDeadline: Task<Void, Never>?
+
+    /// How long a run waits in the background before it ends: enough to dismiss the AirPods card,
+    /// which sends the app there, and well within the time iOS gives a background task.
+    private static let backgroundGrace = Duration.seconds(20)
 
     init() {
         // The model lives as long as the app, so the observers are never removed.
@@ -58,15 +63,19 @@ final class BenchmarkModel {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.thermalLevel = ThermalLevel.current }
         }
-        // A run ends only when the app goes to the background, where it may not use the GPU. Popups
-        // such as the AirPods card or Control Center only make the app inactive: it stays on screen
-        // and keeps running. Notification Center covers the whole screen and does send the app to
-        // the background. No queue, so the run stops before the system's background handling goes
-        // on and no GPU work is committed after it.
+        // Control Center only makes the app inactive, which changes nothing. iOS refuses GPU work in
+        // the background, and on iPadOS 27 the AirPods card sends the app there for a few seconds,
+        // so the GPU pauses there and the run ends only if the app stays away. No queue, so the GPU
+        // pauses before the system's background handling goes on.
         NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.interrupt() }
+            MainActor.assumeIsolated { self?.enterBackground() }
+        }
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.enterForeground() }
         }
     }
 
@@ -177,18 +186,48 @@ final class BenchmarkModel {
         run.stop(.stopped)
     }
 
-    func interrupt() {
+    private func enterBackground() {
+        guard let run else { return }
+        // A run that is already stopping needs the time as well, to finish saving.
+        beginBackgroundTask()
+        guard phase == .preparing || phase == .running else { return }
+        run.pauseGPU()
+        let id = session
+        backgroundDeadline?.cancel()
+        backgroundDeadline = Task { [weak self] in
+            try? await Task.sleep(for: Self.backgroundGrace)
+            guard !Task.isCancelled, let self, self.session == id else { return }
+            self.interrupt()
+        }
+    }
+
+    private func enterForeground() {
+        backgroundDeadline?.cancel()
+        backgroundDeadline = nil
+        guard let run, phase == .preparing || phase == .running else { return }
+        run.resumeGPU()
+        endBackgroundTask()
+    }
+
+    /// Ends a run the app left in the background. The background task keeps the app running
+    /// until the run is saved.
+    private func interrupt() {
         guard let run else { return }
         if phase != .stopping {
             phase = .stopping
             run.stop(.inactive)
         }
         UIApplication.shared.isIdleTimerDisabled = previousIdleTimer
+        beginBackgroundTask()
+    }
 
-        if backgroundTask == .invalid {
-            backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Save performance test") { [weak self] in
-                self?.endBackgroundTask()
-            }
+    private func beginBackgroundTask() {
+        guard backgroundTask == .invalid else { return }
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Performance test") { [weak self] in
+            // Out of background time: end the run so it is saved as far as it got, then let the
+            // app suspend. It finishes writing when the app runs again.
+            self?.interrupt()
+            self?.endBackgroundTask()
         }
     }
 
@@ -210,6 +249,8 @@ final class BenchmarkModel {
             UIApplication.shared.isIdleTimerDisabled = previousIdleTimer
             probe?.stop()
             probe = nil
+            backgroundDeadline?.cancel()
+            backgroundDeadline = nil
             endBackgroundTask()
             run = nil
             session = nil

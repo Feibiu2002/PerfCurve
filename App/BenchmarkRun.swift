@@ -172,6 +172,13 @@ final class BenchmarkRun: @unchecked Sendable {
         let error: String?
     }
 
+    /// iOS refuses GPU work from an app in the background, so GPU slots wait here until it returns.
+    private struct GPUPause {
+        var paused = false
+        var workload: MetalWorkload?
+        var parkedSlots: [Int] = []
+    }
+
     let configuration: RunConfiguration
     private let environment: RunEnvironment
     private let event: @Sendable (Event) -> Void
@@ -183,6 +190,7 @@ final class BenchmarkRun: @unchecked Sendable {
     private let workers = DispatchGroup()
     private let stopping = Atomic(false)
     private let stopRequest = Mutex<StopRequest?>(nil)
+    private let gpuPause = Mutex(GPUPause())
     private let totals = Mutex(Totals())
     private let gpuActivity = Mutex(GPUActivityWindow())
     private let clock = ContinuousClock()
@@ -224,9 +232,35 @@ final class BenchmarkRun: @unchecked Sendable {
             stopping.store(true, ordering: .releasing)
             return true
         }
+        guard isFirstRequest else { return }
+        // A parked GPU slot will not run again, so it leaves the group here. A slot checks the stop
+        // flag before it parks, and the flag is already set, so none can park after this.
+        let parked = gpuPause.withLock { state in
+            defer { state.parkedSlots = [] }
+            return state.parkedSlots.count
+        }
+        for _ in 0..<parked { workers.leave() }
         // Close the last interval now. Waiting for in-flight GPU frames to drain (up to a second on
         // slower GPUs) would otherwise add idle time to it and make the end of every chart dip.
-        if isFirstRequest { controlQueue.async { self.sampleAtStop() } }
+        controlQueue.async { self.sampleAtStop() }
+    }
+
+    /// Holds back new GPU frames while the app is in the background. The CPU workload and the
+    /// samples go on, so the GPU curve shows the pause.
+    func pauseGPU() {
+        gpuPause.withLock { $0.paused = true }
+    }
+
+    func resumeGPU() {
+        let (workload, slots) = gpuPause.withLock { state in
+            state.paused = false
+            defer { state.parkedSlots = [] }
+            return (state.workload, state.parkedSlots)
+        }
+        guard let workload else { return }
+        for slot in slots {
+            gpuQueue.async { self.submitGPU(workload, slot: slot) }
+        }
     }
 
     private var isStopping: Bool { stopping.load(ordering: .acquiring) }
@@ -253,6 +287,7 @@ final class BenchmarkRun: @unchecked Sendable {
                 cpuQueue.async { self.runCPU(worker) }
             }
             if let metal {
+                gpuPause.withLock { $0.workload = metal }
                 for slot in metal.slots {
                     workers.enter()
                     gpuQueue.async { self.submitGPU(metal, slot: slot) }
@@ -290,6 +325,13 @@ final class BenchmarkRun: @unchecked Sendable {
             workers.leave()
             return
         }
+        // In the background the slot waits for resumeGPU(), or for stop() to release it.
+        let parked = gpuPause.withLock { state -> Bool in
+            guard state.paused, !isStopping else { return false }
+            state.parkedSlots.append(slot)
+            return true
+        }
+        if parked { return }
 
         do {
             let phase = Float(submittedFrame) / 240
@@ -312,6 +354,13 @@ final class BenchmarkRun: @unchecked Sendable {
                             $0.gpuSeconds += gpuTime
                         }
                     }
+                } else if self.isBackgroundRefusal(buffer.error) {
+                    // The frame was queued just before the app went to the background, or ran while
+                    // it was there. Try again shortly: by then the slot either parks or may run again.
+                    self.gpuQueue.asyncAfter(deadline: .now() + .milliseconds(100)) {
+                        self.submitGPU(workload, slot: slot)
+                    }
+                    return
                 } else {
                     self.stop(.failed, error: buffer.error?.localizedDescription ?? AppLanguage.current("error.gpuFailed"))
                 }
@@ -329,6 +378,10 @@ final class BenchmarkRun: @unchecked Sendable {
             stop(.failed, error: error.localizedDescription)
             workers.leave()
         }
+    }
+
+    private func isBackgroundRefusal(_ error: (any Error)?) -> Bool {
+        (error as? MTLCommandBufferError)?.code == .notPermitted || gpuPause.withLock { $0.paused }
     }
 
     private func tick() {
