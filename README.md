@@ -174,3 +174,11 @@ open PerfCurve.xcodeproj
 3. 提交並合併到 `main`，然後執行 `git tag -a vX.Y.Z -m "X.Y.Z"`，再推送標籤。
 
 **新機型**：安裝新版 Xcode 後，執行 `scripts/update-device-models.sh`，從 Xcode 內建的裝置資料庫重新產生型號表。還沒收錄的機型會顯示型號識別碼（例如 `iPhone19,7`）。
+
+## 授權條款
+
+本專案以 [MIT 授權條款](LICENSE)發布：
+
+- 可以自由使用、修改和再發布，包括商業用途。
+- 再發布時，要附上原本的版權聲明和授權條款全文。
+- 軟體按「現狀」提供，不附任何保證。

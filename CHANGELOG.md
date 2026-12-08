@@ -2,6 +2,12 @@
 
 本檔案記錄每個版本的重要變化。格式參考 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/)，版本號遵循[語意化版本](https://semver.org/lang/zh-TW/)。
 
+## [Unreleased]
+
+### 新增
+
+- 授權條款：專案改以 MIT 授權條款發布，全文在 `LICENSE`。
+
 ## [3.2.0] - 2026-12-08
 
 ### 新增
@@ -107,6 +113,7 @@
 
 - 首次公開發布：只支援 iPad，包含 6 執行緒 CPU 負載、Metal GPU 負載、即時圖表和 CSV 匯出。
 
+[Unreleased]: https://github.com/Feibiu2002/PerfCurve/compare/v3.2.0...HEAD
 [3.2.0]: https://github.com/Feibiu2002/PerfCurve/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/Feibiu2002/PerfCurve/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/Feibiu2002/PerfCurve/compare/v2.0.0...v3.0.0
