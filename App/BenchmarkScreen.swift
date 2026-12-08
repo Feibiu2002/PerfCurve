@@ -50,25 +50,12 @@ struct BenchmarkScreen: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                header
-                if let configuration = model.configuration, model.phase.isBusy {
-                    running(configuration)
-                } else {
-                    controls
-                    if let report = model.report { reportView(report) }
-                }
-                Text(t("footer.version", AppVersion.display, RunConfiguration.currentWorkloadVersion))
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(DashboardColors.muted)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityIdentifier("app-version")
+        GeometryReader { proxy in
+            if Self.isSideBySide(proxy) {
+                sideBySide(proxy.size)
+            } else {
+                stacked
             }
-            .frame(maxWidth: 908)
-            .padding(.horizontal, sideMargin)
-            .padding(.vertical, 24)
-            .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
         .background {
@@ -107,12 +94,144 @@ struct BenchmarkScreen: View {
         }
     }
 
-    private var header: some View {
+    /// The run on screen while one is being prepared, running or stopping.
+    private var activeConfiguration: RunConfiguration? {
+        model.phase.isBusy ? model.configuration : nil
+    }
+
+    /// Wide windows put the controls beside the curves rather than above them, so the charts are
+    /// in view without scrolling. It goes by the window's shape, safe areas and keyboard included,
+    /// rather than the device's orientation: iPad split view and Stage Manager windows get the
+    /// layout that fits them, and bringing up the keyboard does not switch layouts.
+    private static func isSideBySide(_ proxy: GeometryProxy) -> Bool {
+        let insets = proxy.safeAreaInsets
+        let width = proxy.size.width + insets.leading + insets.trailing
+        let height = proxy.size.height + insets.top + insets.bottom
+        return width > height && width >= 640
+    }
+
+    /// Portrait: one column, with the report or the live charts below the controls.
+    private var stacked: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                header()
+                if let configuration = activeConfiguration {
+                    VStack(alignment: .leading, spacing: 18) {
+                        runningStatus(configuration)
+                        stopButton
+                        runningCharts(configuration)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 18) {
+                        setupOptions
+                        startButton
+                    }
+                    if let report = model.report { reportView(report) }
+                }
+                footer
+            }
+            .frame(maxWidth: 908)
+            .padding(.horizontal, sideMargin)
+            .padding(.vertical, 24)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    /// Landscape: the controls or the live readings in a sidebar whose Start or Stop button stays
+    /// in reach, and the report or the live charts beside it. Each column scrolls on its own.
+    private func sideBySide(_ size: CGSize) -> some View {
+        let configuration = activeConfiguration
+        let sidebarWidth = min(410, max(300, size.width * 0.4))
+        // Taller plots fill the height a running test's two cards and curve leave free.
+        let plotHeight = min(300, max(CurveChart.standardPlotHeight, (size.height - 270) / 2))
+
+        return HStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    // A phone on its side has little height to spare for the title.
+                    header(compact: size.height < 500)
+                    if let configuration {
+                        runningStatus(configuration)
+                    } else {
+                        setupOptions
+                    }
+                    footer
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Group {
+                    if configuration != nil { stopButton } else { startButton }
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .background {
+                    DashboardColors.background
+                        .overlay(alignment: .top) { Rectangle().fill(DashboardColors.border).frame(height: 1) }
+                        .ignoresSafeArea(edges: .bottom)
+                }
+            }
+            .frame(width: sidebarWidth)
+
+            Rectangle()
+                .fill(DashboardColors.border)
+                .frame(width: 1)
+                .ignoresSafeArea(edges: .vertical)
+
+            Group {
+                if configuration != nil || model.report != nil {
+                    ScrollView {
+                        Group {
+                            if let configuration {
+                                runningCharts(configuration)
+                            } else if let report = model.report {
+                                reportView(report)
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 16)
+                    }
+                } else {
+                    noReport
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .environment(\.chartPlotHeight, plotHeight)
+        }
+    }
+
+    /// Fills the report column before the first test, or while the saved tests load.
+    @ViewBuilder
+    private var noReport: some View {
+        if model.phase == .loading {
+            ProgressView(model.phase.title(t))
+                .foregroundStyle(DashboardColors.muted)
+        } else {
+            ContentUnavailableView {
+                Label(t("history.empty"), systemImage: "chart.xyaxis.line")
+            } description: {
+                Text(t("report.emptyDetail"))
+            }
+            .foregroundStyle(DashboardColors.muted)
+            .accessibilityIdentifier("no-report")
+        }
+    }
+
+    private var footer: some View {
+        Text(t("footer.version", AppVersion.display, RunConfiguration.currentWorkloadVersion))
+            .font(.footnote.monospacedDigit())
+            .foregroundStyle(DashboardColors.muted)
+            .frame(maxWidth: .infinity)
+            .accessibilityIdentifier("app-version")
+    }
+
+    private func header(compact: Bool = false) -> some View {
         let device = DeviceInfo.current
         return VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .center, spacing: 12) {
                 Text(t("app.name"))
-                    .font(.system(.largeTitle, weight: .bold))
+                    .font(.system(compact ? .title : .largeTitle, weight: .bold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
@@ -154,7 +273,7 @@ struct BenchmarkScreen: View {
         .accessibilityIdentifier("language-menu")
     }
 
-    private var controls: some View {
+    private var setupOptions: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text(t("setup.workload"))
                 .font(.headline)
@@ -201,24 +320,26 @@ struct BenchmarkScreen: View {
             .dashboardPanel()
 
             protectionToggle
-
-            Button {
-                guard let minutes else { return }
-                editingDuration = false
-                model.start(
-                    durationSeconds: minutes * 60, cpuEnabled: cpuEnabled, gpuEnabled: gpuEnabled,
-                    thermalProtection: thermalProtection
-                )
-            } label: {
-                Label(t("setup.start"), systemImage: "play.fill")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity, minHeight: 37)
-                    .foregroundStyle(DashboardColors.background)
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(model.phase != .ready || minutes == nil || (!cpuEnabled && !gpuEnabled) || tooHotToStart)
-            .accessibilityIdentifier("start-test")
         }
+    }
+
+    private var startButton: some View {
+        Button {
+            guard let minutes else { return }
+            editingDuration = false
+            model.start(
+                durationSeconds: minutes * 60, cpuEnabled: cpuEnabled, gpuEnabled: gpuEnabled,
+                thermalProtection: thermalProtection
+            )
+        } label: {
+            Label(t("setup.start"), systemImage: "play.fill")
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 37)
+                .foregroundStyle(DashboardColors.background)
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(model.phase != .ready || minutes == nil || (!cpuEnabled && !gpuEnabled) || tooHotToStart)
+        .accessibilityIdentifier("start-test")
     }
 
     private var tooHotToStart: Bool { thermalProtection && model.thermalLevel >= 3 }
@@ -264,75 +385,82 @@ struct BenchmarkScreen: View {
         .dashboardPanel(tint: enabled.wrappedValue ? metric.color.opacity(0.38) : DashboardColors.border)
     }
 
-    private func running(_ configuration: RunConfiguration) -> some View {
+    /// The clock, progress and latest readings of the run in progress.
+    private func runningStatus(_ configuration: RunConfiguration) -> some View {
         let latest = model.samples.last
         let elapsed = latest?.elapsedSeconds ?? 0
         let total = Double(configuration.durationSeconds)
 
-        return VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(model.phase.title(t))
-                    .font(.headline)
-                    .foregroundStyle(DashboardColors.cpu)
-                    .accessibilityIdentifier("test-phase")
-                Text(timeLabel(elapsed))
-                    .font(.system(size: 48, weight: .semibold, design: .monospaced))
-                    .minimumScaleFactor(0.6)
-                    .lineLimit(1)
-                    .contentTransition(.numericText())
-                    .accessibilityLabel(t("running.elapsed", timeLabel(elapsed)))
-                ProgressView(value: min(elapsed, total), total: total)
-                    .accessibilityLabel(t("running.progress"))
-                Text(t("running.target", timeLabel(total)))
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(DashboardColors.muted)
-                Label(
-                    t(configuration.thermalProtection == true ? "running.protectionOn" : "running.protectionOff"),
-                    systemImage: "thermometer.high"
-                )
-                .font(.footnote)
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(model.phase.title(t))
+                .font(.headline)
+                .foregroundStyle(DashboardColors.cpu)
+                .accessibilityIdentifier("test-phase")
+            Text(timeLabel(elapsed))
+                .font(.system(size: 48, weight: .semibold, design: .monospaced))
+                .minimumScaleFactor(0.6)
+                .lineLimit(1)
+                .contentTransition(.numericText())
+                .accessibilityLabel(t("running.elapsed", timeLabel(elapsed)))
+            ProgressView(value: min(elapsed, total), total: total)
+                .accessibilityLabel(t("running.progress"))
+            Text(t("running.target", timeLabel(total)))
+                .font(.subheadline.monospacedDigit())
                 .foregroundStyle(DashboardColors.muted)
-                .accessibilityIdentifier("running-protection")
+            Label(
+                t(configuration.thermalProtection == true ? "running.protectionOn" : "running.protectionOff"),
+                systemImage: "thermometer.high"
+            )
+            .font(.footnote)
+            .foregroundStyle(DashboardColors.muted)
+            .accessibilityIdentifier("running-protection")
 
-                Divider().padding(.vertical, 3)
-                LazyVGrid(columns: columns, spacing: 12) {
+            Divider().padding(.vertical, 3)
+            LazyVGrid(columns: columns, spacing: 12) {
+                UtilizationReading(
+                    title: t("reading.systemCPU"), percent: latest?.cpuSystemPercent, color: DashboardColors.cpu
+                )
+                if configuration.gpuEnabled {
                     UtilizationReading(
-                        title: t("reading.systemCPU"), percent: latest?.cpuSystemPercent, color: DashboardColors.cpu
+                        title: t("reading.gpuActive"), percent: latest?.gpuActivePercent, color: DashboardColors.gpu
                     )
-                    if configuration.gpuEnabled {
-                        UtilizationReading(
-                            title: t("reading.gpuActive"), percent: latest?.gpuActivePercent, color: DashboardColors.gpu
-                        )
-                        .accessibilityHint(t("reading.gpuActiveHint"))
-                    }
-                    ValueReading.thermal(title: t("reading.thermal"), level: latest?.thermalState, t)
-                    let device = latest?.telemetry
-                    UtilizationReading(
-                        title: t("reading.appCPU"), percent: device?.appCPUPercent, color: DashboardColors.cpu
-                    )
-                    ValueReading(
-                        title: t("reading.uiFPS"),
-                        value: device?.uiFramesPerSecond.map { t("reading.uiFPSValue", number($0), maximumFPS) }
-                    )
-                    ValueReading(title: t("reading.battery"), value: device.flatMap { batteryText($0, t) })
-                    ValueReading(title: t("reading.appMemory"), value: device?.appMemoryMB.map(memoryText))
+                    .accessibilityHint(t("reading.gpuActiveHint"))
                 }
+                ValueReading.thermal(title: t("reading.thermal"), level: latest?.thermalState, t)
+                let device = latest?.telemetry
+                UtilizationReading(
+                    title: t("reading.appCPU"), percent: device?.appCPUPercent, color: DashboardColors.cpu
+                )
+                ValueReading(
+                    title: t("reading.uiFPS"),
+                    value: device?.uiFramesPerSecond.map { t("reading.uiFPSValue", number($0), maximumFPS) }
+                )
+                ValueReading(title: t("reading.battery"), value: device.flatMap { batteryText($0, t) })
+                ValueReading(title: t("reading.appMemory"), value: device?.appMemoryMB.map(memoryText))
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .dashboardPanel()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dashboardPanel()
+    }
 
-            Button(role: .destructive) {
-                model.stop()
-            } label: {
-                Label(t("running.stop"), systemImage: "stop.fill")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity, minHeight: 37)
-            }
-            .buttonStyle(.bordered)
-            .tint(.red)
-            .disabled(model.phase == .stopping)
-            .accessibilityIdentifier("stop-test")
+    private var stopButton: some View {
+        Button(role: .destructive) {
+            model.stop()
+        } label: {
+            Label(t("running.stop"), systemImage: "stop.fill")
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 37)
+        }
+        .buttonStyle(.bordered)
+        .tint(.red)
+        .disabled(model.phase == .stopping)
+        .accessibilityIdentifier("stop-test")
+    }
 
+    /// Live throughput of each enabled workload, then the selectable curve.
+    private func runningCharts(_ configuration: RunConfiguration) -> some View {
+        let latest = model.samples.last
+        return VStack(alignment: .leading, spacing: 18) {
             LazyVGrid(columns: columns, spacing: 14) {
                 ForEach(RunMetric.allCases.filter { $0.isEnabled(in: configuration) }) { metric in
                     MetricCard(
@@ -808,8 +936,9 @@ private struct CurveChart: View {
     var comparison: [RunSample]? = nil
     let value: (RunSample) -> Double?
     @Environment(\.language) private var t
+    @Environment(\.chartPlotHeight) private var plotHeight
 
-    private static let plotHeight: CGFloat = 115
+    nonisolated static let standardPlotHeight: CGFloat = 115
 
     private struct Point {
         let seconds: Double
@@ -831,7 +960,7 @@ private struct CurveChart: View {
             // of the chart alive, about 10 MB a minute in a run that redraws once a second, so the
             // labels are plain Text beside and below the plot.
             HStack(alignment: .top, spacing: 6) {
-                ValueAxisLabels(ticks: yTicks, domain: yDomain, height: Self.plotHeight)
+                ValueAxisLabels(ticks: yTicks, domain: yDomain, height: plotHeight)
                 VStack(spacing: 4) {
                     Chart {
                         if !otherPoints.isEmpty {
@@ -854,7 +983,7 @@ private struct CurveChart: View {
                     .chartYScale(domain: yDomain)
                     .chartXAxis { AxisMarks(values: xTicks) { _ in AxisGridLine() } }
                     .chartYAxis { AxisMarks(values: yTicks) { _ in AxisGridLine() } }
-                    .frame(height: Self.plotHeight)
+                    .frame(height: plotHeight)
 
                     ZStack {
                         Text(timeLabel(xTicks[0])).frame(maxWidth: .infinity, alignment: .leading)
@@ -1094,6 +1223,11 @@ private struct HistorySheet: View {
 
 private extension RunMetric {
     var color: Color { self == .cpu ? DashboardColors.cpu : DashboardColors.gpu }
+}
+
+extension EnvironmentValues {
+    /// How tall a chart's plot is. The side-by-side layout raises it to fill the screen's height.
+    @Entry var chartPlotHeight: CGFloat = CurveChart.standardPlotHeight
 }
 
 private extension View {

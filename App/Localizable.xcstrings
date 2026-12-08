@@ -1818,6 +1818,29 @@
         }
       }
     },
+    "report.emptyDetail" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "After a test finishes, its report and curves appear here."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成一次测试后，报告和曲线会显示在这里。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成一次測試後，報告和曲線會顯示在這裡。"
+          }
+        }
+      }
+    },
     "report.export" : {
       "extractionState" : "manual",
       "localizations" : {

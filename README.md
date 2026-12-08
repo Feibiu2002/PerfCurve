@@ -4,7 +4,10 @@
 
 ## 功能
 
-- **iPhone 和 iPad 通用**：直向、橫向和 iPad 分割畫面都會自動調整版面。
+- **iPhone 和 iPad 通用**：
+  - 直向是單欄：設定在上，報告在下。
+  - 橫向，或寬度大於高度的 iPad 視窗，改成左右兩欄：左側是設定或測試中的即時數據，「開始測試」和「停止測試」固定在底部；右側是報告或即時圖表。
+  - iPad 分割畫面和幕前調度視窗依視窗形狀選擇版面。
 - **自動辨識機型**：顯示型號名稱、晶片、CPU 核心數（效能核心 + 節能核心）和記憶體。
 - **依裝置調整負載**：
   - CPU 執行緒數等於裝置的核心數。
@@ -91,7 +94,7 @@ open PerfCurve.xcodeproj
 | 路徑 | 內容 |
 | --- | --- |
 | `App/PerfCurveApp.swift` | App 進入點和測試流程狀態 |
-| `App/BenchmarkScreen.swift` | 全部介面：設定、測試中、報告、曲線圖、歷史紀錄和比較 |
+| `App/BenchmarkScreen.swift` | 全部介面：直向和橫向版面、設定、測試中、報告、曲線圖、歷史紀錄和比較 |
 | `App/Localization.swift` | App 內的語言選擇和字串查詢 |
 | `App/Localizable.xcstrings` | 介面字串（繁中、簡中、英文） |
 | `App/InfoPlist.xcstrings` | 主畫面上的 App 名稱 |
